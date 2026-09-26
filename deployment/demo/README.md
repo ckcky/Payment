@@ -118,7 +118,7 @@ bash deployment/demo/stop-stack.sh
 ## 渠道路由演示（spec 028 / ADR-0072、ADR-0073）
 
 - 入口：`bash deployment/demo/scenario-routing.sh`（或经 run-all）；网页版：`http://localhost:8091/routing`（门户「渠道路由」入口）。
-- **前置：payment-service 必须激活 `demo` profile**。脚本的 S3/S4 依赖 `POST /internal/channels/{code}/status`
+- **前置：payment-service 必须激活 `demo` profile**。脚本的 S3/S4 依赖 `POST /internal/channels/{channelCode}/availability`
   把渠道置 `DOWN`，该端点标注 `@Profile("demo")`，未激活时不存在（表现为 404/500）。
   容器模式已在 `docker-compose.yml` 设 `SPRING_PROFILES_ACTIVE: demo`；宿主模式经 `start-demo.sh` 同值传递。
 - 该端点是**纯内存覆盖，重启即回到配置值**；`demo/reset.sh` 只重建数据库、不碰它。脚本开头有

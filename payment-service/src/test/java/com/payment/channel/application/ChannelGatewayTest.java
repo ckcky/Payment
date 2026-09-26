@@ -58,6 +58,7 @@ class ChannelGatewayTest {
     /** 网关域的 HTTP 入口：合法持有注册表，但必须归属网关域（防「挪包变绿」）。 */
     private static final List<Class<?>> GATEWAY_API_ENTRY_POINTS = List.of(
             com.payment.channel.api.ChannelAdminController.class,
+            com.payment.channel.api.ChannelAvailabilityController.class,
             com.payment.channel.api.ChannelPluginCallbackController.class);
 
     // ---------- 行为等价 ----------

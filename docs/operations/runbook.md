@@ -102,7 +102,7 @@ merchant-service (8081)、catalog-service (8082)（无下游依赖，任意时�
 
 **故障处置：某渠道持续失败（表现为 FAILED / UNKNOWN 而非路由层规避，L1 无健康探测）**
 
-1. 置 `payment.routing.availability.<CODE>.status: DOWN` 并重启（或演示期走 `POST /internal/channels/{code}/status`）；
+1. 置 `payment.routing.availability.<CODE>.status: DOWN` 并重启（或演示期走 `POST /internal/channels/{channelCode}/availability`）；
 2. 用 `GET /internal/channels/route-preview` 确认自动选路已绕开该渠道、`excluded` 含理由；
 3. 告警 `no_available_channel` 出现时**不要**急着开灰度开关：先确认是否有渠道仍 `enabled=true` 且非 `DOWN`。
 

@@ -192,7 +192,61 @@
       （不把「没读到」当 0 元）、描述符声明回调挂载点。
   - **验证**：`./mvnw -B clean test` = **18/18 模块 BUILD SUCCESS**，全量 **1158** 用例 / 0F / 0E
     （= T11 后基线 1144 + 新增 14）。`payment-service` 528 用例全绿。
-- [ ] T13 `channel/api/`：重建渠道订单查询、路由预览和可开关运维端点。依赖：T09。追溯：FR-009/011，INV-010。
+- [x] T13 `channel/api/`：重建渠道订单查询、路由预览和可开关运维端点。依赖：T09。追溯：FR-009/011，INV-010。
+  - **现状核对结论：三个端点里只有一个需要收口，另两个已合规**。
+    - `GET /internal/channels/orders/{channelNo}` 与 `?paymentNo=`（`ChannelOrderController`）：
+      已只依赖 `ChannelOrderService`（application）+ `ChannelOrder`（domain 聚合，不在 FR-009 的
+      禁止清单里），每个方法只调一个应用入口 ⇒ **零改动**。
+    - `GET /internal/channels` / `GET /internal/channels/route-preview`（`ChannelAdminController`）：
+      **越界**——直接注入 `RoutingProperties`（`infra.config`）与 `ConfiguredChannelRouter`（`infra`），
+      自己遍历注册表拼视图 ⇒「路由配置怎么解读」同时存在于 infra 与 api 两处，
+      改口径要记得改两个地方。
+    - `POST /internal/channels/{code}/status` ⇒ **改名**为 `{channelCode}/availability`（migration-map **B6**）。
+  - **收口做法（新增应用门面 + infra 实现，与 `ChannelOrderService` 同构）**：
+    - 新增 `channel/application/ChannelAdminService`（接口，3 方法 + 5 个返回 record）：
+      `routingSnapshot()` / `routePreview()` / `overrideAvailability(channelCode, rawStatus)`。
+      返回 record 直接由 HTTP 复用：它们是路由配置的**纯数据投影**，不含 infra 类型
+      （`AvailabilityStatus` 已压成 `String` 口径）；在 api 里再抄一层同形 DTO 换不来封装——
+      与 `ChannelPluginCallbackController` 直接返回 `ChannelCallbackAck` 是同一种取舍。
+    - 新增 `channel/infra/ConfiguredChannelAdminService`（`@Component`）持 `ChannelRegistry` +
+      `RoutingProperties` + `ConfiguredChannelRouter`，把路由配置的**解读收到一处**。
+      依赖方向 `infra → application`，不违反 ADR-0084 的四层单向约束。
+    - `ChannelAdminController` 重写为只持 `ChannelAdminService`；演示覆盖端点**独立成文件**
+      `channel/api/ChannelAvailabilityController`（`@Profile("demo")` 不变，端点语义不变）。
+      独立成文件的理由：它是本域唯一的**写**入口（INV-010），且「Bean 在不在容器里」是
+      启动期可判定的开关——一个永远返回 403 的开关仍会出现在 actuator 的端点清单里，profile 不会。
+    - **校验归属**：`AvailabilityStatus` 合法取值清单与「渠道码是否已注册」全部移到门面。
+      接入层若自己 `valueOf(...)`，等于把 `RoutingProperties.AvailabilityStatus` 这个 infra 枚举
+      泄漏进 api 层（FR-009）。**校验顺序保持原样**（先状态值、后渠道码），
+      错误信息与报错优先级不变（demo 脚本与排障习惯依赖它）。
+  - 🔴 **一处端点错误契约变化（登记在案）**：`override` 的 `@RequestBody` 由隐式
+    `required=true` 改为 `required=false` + 显式 null 判定 ⇒ 空体从「Spring 的
+    `HttpMessageNotReadableException` 400」变为「`INVALID_ARGUMENT` 400 且**列出合法取值**」。
+    无任何既有断言覆盖空体路径，改动方向是**加强**（错误口径与「非法状态值」统一）。
+    若须严格保持旧形态，去掉 `required=false` 与 null 判定即可（其余改动不受影响）。
+  - **补测（TDD：先红后绿）**：新建 `channel/api/ChannelApiBoundaryTest`（**8 用例，全绿**）：
+    ① 反射实证 4 个 Controller 的字段/构造器参数**不含** `com.payment.channel.infra..`（FR-009）；
+    ② `ChannelAdminController` / `ChannelAvailabilityController` 的唯一协作者是 `ChannelAdminService`；
+    ③ 改名后端点在册，且旧 `/status` **不得以任何形式保留**（含 `noneMatch(endsWith("/status"))`，
+    覆盖 ADR-0084 决策 3 的「不创建转发/别名/`@Deprecated` 兼容层」）；
+    ④ 两条只读端点仍在册；⑤ GET 零副作用（`overrideCalls == 0`——排障动作本身不能改路由输入）；
+    ⑥ 一次请求只委托一个门面方法；⑦ 入参原样交给门面（大小写归一不在接入层）。
+    **红**：`./mvnw -B -pl payment-service -am test-compile` 报
+    `constructor ChannelAdminController ... required: ChannelRegistry, RoutingProperties, ConfiguredChannelRouter`
+    —— 编译错误本身就是 T13 要消除的缺陷的直接证据。
+  - **同步项（不改既有断言）**：`ChannelGatewayTest.GATEWAY_API_ENTRY_POINTS` 加入
+    `ChannelAvailabilityController`（防「挪包变绿」清单，**扩充**而非放宽）；
+    `ChannelPluginCallbackController` 类注释里 T12 遗留的旧回调路径
+    （`/internal/channels/{channelCode}/callback`）改正为 `/callbacks/channels/{channelCode}`。
+  - **调用方迁移（FR-011：改名不许留下破损调用方）**：
+    `deployment/demo/scenario-routing.sh`（`set_channel_status` + 注释）、
+    `deployment/mock-channel-web/.../static/routing.html`（说明 + `PA.api` 调用）、
+    `deployment/docker-compose.yml` 注释、`deployment/demo/README.md`；
+    活文档 `docs/operations/runbook.md`、`docs/architecture/systems/payment-service.md`、
+    `payment-service/src/main/resources/application.yml` 注释。
+    **未改**：spec 028 / 030 / 039 的**历史记录型**文档——它们记的是当时的端点口径，属历史事实。
+  - **验证**：`./mvnw -B clean test` = **18/18 模块 BUILD SUCCESS**，全量 **1166** 用例 / 0F / 0E
+    （= T12 后基线 1158 + 新增 8）。`payment-service` **536**（528 + 8）。
 
 ## 3. Payment 域
 

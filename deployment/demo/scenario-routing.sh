@@ -23,7 +23,7 @@ wait_for_services
 
 # ---- 演示开关（FR-034 尾注）：仅 demo profile 注册；重启即回到配置值 ----
 set_channel_status() { # set_channel_status <CODE> <UP|DEGRADED|DOWN>
-  http POST "$PAYMENT_URL/internal/channels/$1/status" "{\"status\":\"$2\"}"
+  http POST "$PAYMENT_URL/internal/channels/$1/availability" "{\"status\":\"$2\"}"
   assert_status 200 "渠道 $1 → $2"
 }
 
@@ -91,7 +91,7 @@ SKU_ID="$(echo "$BODY" | python -c "import json,sys;d=json.load(sys.stdin);m=[x 
 AMOUNT=9900
 
 # ⓪a 复位渠道可用性（**必须**）。
-# POST /internal/channels/{code}/status 是纯内存覆盖，重启才失效；demo/reset.sh 只重建数据库，
+# POST /internal/channels/{channelCode}/availability 是纯内存覆盖，重启才失效；demo/reset.sh 只重建数据库，
 # 不会碰它。上次运行若把 ALIPAY 置 DOWN 且中途失败，本轮的 auto 选路起点就不是配置值，
 # 断言会在最开头误报（2026-09-08 实测踩坑）。故每个渠道都显式置回 UP，让场景从确定起点开始。
 echo "==> ⓪a 复位渠道可用性（清掉上轮遗留的内存覆盖）"

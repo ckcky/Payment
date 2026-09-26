@@ -564,7 +564,7 @@ stateDiagram-v2
 |---|---|---|
 | `GET` | `/internal/channels` | 各渠道 `code / status / priority / enabled`（演示页与排障两用） |
 | `GET` | `/internal/channels/route-preview` | dry-run：此刻不指定渠道会选谁 + 候选排序 + 排除理由；**不产生任何落库** |
-| `POST` | `/internal/channels/{code}/status` | **仅 `demo` profile** 注册的可用性覆盖开关（内存生效，重启复位；生产环境不存在此入口） |
+| `POST` | `/internal/channels/{channelCode}/availability` | **仅 `demo` profile** 注册的可用性覆盖开关（内存生效，重启复位；生产环境不存在此入口） |
 
 响应示例（`GET /internal/channels`）：
 
