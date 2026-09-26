@@ -250,7 +250,33 @@
 
 ## 3. Payment 域
 
-- [ ] T14 `payment/domain/`：重建 Payment、Refund、Limit、PendingPosting 聚合及 Repository 端口，保持状态机语义。依赖：T05。追溯：FR-001，INV-001/002/006。
+- [x] T14 `payment/domain/`：重建 Payment、Refund、Limit、PendingPosting 聚合及 Repository 端口，保持状态机语义。依赖：T05。追溯：FR-001，INV-001/002/006。
+  - **本 Task 是纯归属迁移（行为零变化）**，按 migration-map §1.4 执行，**只迁包、不改类名与语义**：
+    - `com.payment.posting.domain.{PendingPosting, PendingPostingRepository}` →
+      `com.payment.payment.domain.*`（表 `pending_postings` 归 Payment；挂账是 Payment 的操作切片，
+      不是独立域——ADR-0084 决策 1）。
+    - `com.payment.payment.limit.domain.*`（9 个：`UserPaymentLimit` / `UserPaymentLimitRepository` /
+      `LimitUsage` / `LimitUsageRepository` / `LimitOperation` / `LimitOperationRepository` /
+      `LimitOperationType` / `LimitPeriod` / `LimitExceededException`）→ `com.payment.payment.domain.*`。
+    - **`payment/domain` 的 Payment / Refund 一族原地不动**：状态枚举与合法迁移一律不变（spec §8 硬约束）。
+    - 共 `git mv` **11 个文件**，改写 **35 个文件**的 `package` / `import`（脚本化批量替换，
+      避开 zsh 下 `sed -i ''` 参数被吞的坑）；残留自检 `LEFTOVER: none`。
+    - 旧目录 `posting/domain/`、`payment/limit/domain/` 已空（git 不跟踪空目录）。
+  - **为什么必须补一条「读包名」的测试**：本 Task 行为零变化 ⇒ **任何行为测试都无法证明迁移发生过**
+    （包名是编译期事实，跑一万条业务用例也发现不了「它其实还在旧包里」）。而归属正是 FR-001 的验收对象。
+    ⇒ 新建 `payment/domain/PaymentDomainPlacementTest`（**3 用例**）：PendingPosting 一族、
+    限额一族、Payment/Refund 一族分别断言 `getPackageName() == "com.payment.payment.domain"`。
+    **红证据**（迁移前的包声明，取自 `git show HEAD:…`）：
+    `package com.payment.posting.domain;` 与 `package com.payment.payment.limit.domain;`
+    —— 两条断言在改造前必红，改完转绿，即本 Task 的红→绿。
+  - **刻意不做（登记在案）**：`payment/infra/InMemory{Payment,Refund}Repository` 是**单测用内存替身**
+    （被 18 个测试类引用），migration-map **未提及**它们，迁位只会让 18 个测试文件改 import
+    而零行为收益 ⇒ 本轮不动，留作后续「测试替身移出 `src/main`」的独立议题。
+  - **顺带核实（本 Task 的验收项）**：`payment/application/**` **已无任何 Mapper 依赖**
+    （`grep -rn "Mapper" payment/application/` 零命中）⇒ FR-010 在 application 侧已成立，
+    T15 只需完成适配器归位。
+  - **验证**：`./mvnw -B clean test` = **18/18 模块 BUILD SUCCESS**，全量 **1169** 用例 / 0F / 0E
+    （= T13 后基线 1166 + 新增 3）。`payment-service` **539**（536 + 3）。
 - [ ] T15 `payment/infra/persistence/`：实现上述聚合的 Entity、Mapper、Repository 适配器。依赖：T14。追溯：FR-010/012。验收：application 无 Mapper 依赖。
 - [ ] T16 `payment/application/`：实现创建支付，仅经 ChannelGateway 调渠道并应用结果。依赖：T06/T14/T15。追溯：FR-002，INV-003/004/005/006。
 - [ ] T17 `payment/application/`：实现 PaymentResultPort，统一支付/退款结果、终态吸收、账本、订单和消息通知。依赖：T06/T16。追溯：FR-006，INV-002/004/006。

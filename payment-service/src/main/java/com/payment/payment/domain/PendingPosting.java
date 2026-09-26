@@ -1,4 +1,4 @@
-package com.payment.posting.domain;
+package com.payment.payment.domain;
 
 /**
  * 出站失败台账聚合（spec 031 §12 设计 / 034 §9 实现归属）：

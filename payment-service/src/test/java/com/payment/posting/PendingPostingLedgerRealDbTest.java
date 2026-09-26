@@ -14,7 +14,7 @@ import com.payment.posting.application.PostingEventTypes;
 import com.payment.posting.application.PostingPendingRecorder;
 import com.payment.posting.application.PostingProperties;
 import com.payment.posting.application.PostingRetryScheduler;
-import com.payment.posting.domain.PendingPosting;
+import com.payment.payment.domain.PendingPosting;
 import com.payment.posting.infra.PostingReplayDispatcher;
 import com.payment.posting.infra.persistence.MybatisPendingPostingRepository;
 import com.payment.posting.infra.persistence.PendingPostingMapper;

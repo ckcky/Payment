@@ -1,4 +1,4 @@
-package com.payment.posting.domain;
+package com.payment.payment.domain;
 
 import java.time.Instant;
 import java.util.List;

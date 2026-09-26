@@ -1,8 +1,8 @@
 package com.payment.posting.infra;
 
 import com.payment.common.core.observability.BusinessMetrics;
-import com.payment.posting.domain.PendingPosting.PostingStatus;
-import com.payment.posting.domain.PendingPostingRepository;
+import com.payment.payment.domain.PendingPosting.PostingStatus;
+import com.payment.payment.domain.PendingPostingRepository;
 import org.springframework.stereotype.Component;
 
 /**

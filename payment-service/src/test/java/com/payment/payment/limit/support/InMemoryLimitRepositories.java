@@ -1,13 +1,13 @@
 package com.payment.payment.limit.support;
 
-import com.payment.payment.limit.domain.LimitOperation;
-import com.payment.payment.limit.domain.LimitOperationRepository;
-import com.payment.payment.limit.domain.LimitOperationType;
-import com.payment.payment.limit.domain.LimitPeriod;
-import com.payment.payment.limit.domain.LimitUsage;
-import com.payment.payment.limit.domain.LimitUsageRepository;
-import com.payment.payment.limit.domain.UserPaymentLimit;
-import com.payment.payment.limit.domain.UserPaymentLimitRepository;
+import com.payment.payment.domain.LimitOperation;
+import com.payment.payment.domain.LimitOperationRepository;
+import com.payment.payment.domain.LimitOperationType;
+import com.payment.payment.domain.LimitPeriod;
+import com.payment.payment.domain.LimitUsage;
+import com.payment.payment.domain.LimitUsageRepository;
+import com.payment.payment.domain.UserPaymentLimit;
+import com.payment.payment.domain.UserPaymentLimitRepository;
 import java.time.LocalDate;
 import java.util.ArrayList;
 import java.util.Comparator;

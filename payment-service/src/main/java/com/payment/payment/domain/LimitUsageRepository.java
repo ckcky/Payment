@@ -1,4 +1,4 @@
-package com.payment.payment.limit.domain;
+package com.payment.payment.domain;
 
 import java.time.LocalDate;
 import java.util.List;

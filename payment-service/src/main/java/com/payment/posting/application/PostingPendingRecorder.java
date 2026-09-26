@@ -2,8 +2,8 @@ package com.payment.posting.application;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.payment.common.core.observability.BusinessMetrics;
-import com.payment.posting.domain.PendingPosting;
-import com.payment.posting.domain.PendingPostingRepository;
+import com.payment.payment.domain.PendingPosting;
+import com.payment.payment.domain.PendingPostingRepository;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.dao.DuplicateKeyException;

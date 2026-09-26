@@ -4,10 +4,10 @@ import static org.assertj.core.api.Assertions.assertThat;
 
 import com.payment.common.core.observability.NoopBusinessMetrics;
 import com.payment.common.core.observability.StructuredAuditLogger;
-import com.payment.payment.limit.domain.LimitExceededException;
-import com.payment.payment.limit.domain.LimitOperationType;
-import com.payment.payment.limit.domain.LimitPeriod;
-import com.payment.payment.limit.domain.UserPaymentLimit;
+import com.payment.payment.domain.LimitExceededException;
+import com.payment.payment.domain.LimitOperationType;
+import com.payment.payment.domain.LimitPeriod;
+import com.payment.payment.domain.UserPaymentLimit;
 import com.payment.payment.limit.infra.LimitProperties;
 import com.payment.payment.limit.support.InMemoryLimitRepositories;
 import java.time.Duration;
@@ -155,10 +155,10 @@ class LimitConcurrencyTest {
         reserveService.reserve("user-g", CNY, 2_000L, "PM-g-2");
         settlementService.confirm("user-g", CNY, 2_000L, "PM-g-2");
 
-        List<com.payment.payment.limit.domain.LimitOperation> unsettled =
+        List<com.payment.payment.domain.LimitOperation> unsettled =
                 ops.findUnsettledReserves("user-g");
 
-        assertThat(unsettled).extracting(com.payment.payment.limit.domain.LimitOperation::bizNo)
+        assertThat(unsettled).extracting(com.payment.payment.domain.LimitOperation::bizNo)
                 .containsExactly("PM-g-1");
     }
 

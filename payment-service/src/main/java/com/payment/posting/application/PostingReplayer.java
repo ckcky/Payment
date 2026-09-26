@@ -1,6 +1,6 @@
 package com.payment.posting.application;
 
-import com.payment.posting.domain.PendingPosting;
+import com.payment.payment.domain.PendingPosting;
 
 /**
  * 台账补投端口（spec 034 §12.1）：按事件类型把台账行的原始载荷重发到原目的地。

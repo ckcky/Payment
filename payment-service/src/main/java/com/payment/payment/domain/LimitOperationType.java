@@ -1,4 +1,4 @@
-package com.payment.payment.limit.domain;
+package com.payment.payment.domain;
 
 /**
  * 额度操作类型（spec 027 / FR-015，ADR-0071 D2/D4）。

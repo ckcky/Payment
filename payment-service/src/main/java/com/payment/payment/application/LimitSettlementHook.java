@@ -3,7 +3,7 @@ package com.payment.payment.application;
 import com.payment.payment.domain.Payment;
 import com.payment.payment.domain.PaymentStatus;
 import com.payment.payment.limit.application.LimitSettlementService;
-import com.payment.payment.limit.domain.LimitExceededException;
+import com.payment.payment.domain.LimitExceededException;
 import com.payment.payment.limit.infra.LimitProperties;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;

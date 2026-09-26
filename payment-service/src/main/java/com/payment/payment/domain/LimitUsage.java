@@ -1,4 +1,4 @@
-package com.payment.payment.limit.domain;
+package com.payment.payment.domain;
 
 /**
  * 用户周期额度占用（spec 027 / FR-005~010，ADR-0071 D2/D3）。

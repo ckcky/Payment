@@ -1,8 +1,8 @@
 package com.payment.posting.api;
 
 import com.payment.posting.application.PostingReplayer;
-import com.payment.posting.domain.PendingPosting;
-import com.payment.posting.domain.PendingPostingRepository;
+import com.payment.payment.domain.PendingPosting;
+import com.payment.payment.domain.PendingPostingRepository;
 import java.util.List;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;

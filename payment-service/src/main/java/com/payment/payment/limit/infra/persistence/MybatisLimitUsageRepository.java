@@ -1,9 +1,9 @@
 package com.payment.payment.limit.infra.persistence;
 
 import com.baomidou.mybatisplus.core.toolkit.Wrappers;
-import com.payment.payment.limit.domain.LimitPeriod;
-import com.payment.payment.limit.domain.LimitUsage;
-import com.payment.payment.limit.domain.LimitUsageRepository;
+import com.payment.payment.domain.LimitPeriod;
+import com.payment.payment.domain.LimitUsage;
+import com.payment.payment.domain.LimitUsageRepository;
 import java.time.LocalDate;
 import java.util.List;
 import java.util.Optional;

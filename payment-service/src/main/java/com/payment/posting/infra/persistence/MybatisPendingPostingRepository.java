@@ -1,8 +1,8 @@
 package com.payment.posting.infra.persistence;
 
 import com.baomidou.mybatisplus.core.toolkit.Wrappers;
-import com.payment.posting.domain.PendingPosting;
-import com.payment.posting.domain.PendingPostingRepository;
+import com.payment.payment.domain.PendingPosting;
+import com.payment.payment.domain.PendingPostingRepository;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.List;

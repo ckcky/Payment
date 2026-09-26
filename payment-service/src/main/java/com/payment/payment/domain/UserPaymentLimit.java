@@ -1,4 +1,4 @@
-package com.payment.payment.limit.domain;
+package com.payment.payment.domain;
 
 /**
  * 用户限额配置（spec 027 / FR-001~003，ADR-0071 D2）。

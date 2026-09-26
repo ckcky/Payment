@@ -9,7 +9,7 @@ import com.payment.payment.infra.client.LedgerFeignClient;
 import com.payment.posting.application.PostingEventTypes;
 import com.payment.posting.application.PostingPendingRecorder;
 import com.payment.posting.application.PostingReplayer;
-import com.payment.posting.domain.PendingPosting;
+import com.payment.payment.domain.PendingPosting;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Component;

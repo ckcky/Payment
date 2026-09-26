@@ -1,8 +1,8 @@
 package com.payment.posting.application;
 
 import com.payment.common.core.trace.TraceContext;
-import com.payment.posting.domain.PendingPosting;
-import com.payment.posting.domain.PendingPostingRepository;
+import com.payment.payment.domain.PendingPosting;
+import com.payment.payment.domain.PendingPostingRepository;
 import java.time.Instant;
 import java.util.List;
 import org.slf4j.Logger;

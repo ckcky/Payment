@@ -5,7 +5,7 @@ import com.baomidou.mybatisplus.annotation.IdType;
 import com.baomidou.mybatisplus.annotation.TableField;
 import com.baomidou.mybatisplus.annotation.TableId;
 import com.baomidou.mybatisplus.annotation.TableName;
-import com.payment.posting.domain.PendingPosting;
+import com.payment.payment.domain.PendingPosting;
 
 /**
  * 出站失败台账持久化实体（PO）：仅承载 pending_postings 表列（spec 031 §12 / 034 §9）。

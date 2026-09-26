@@ -1,8 +1,8 @@
 package com.payment.payment.limit.application;
 
 import com.payment.common.core.observability.BusinessMetrics;
-import com.payment.payment.limit.domain.LimitOperation;
-import com.payment.payment.limit.domain.LimitOperationRepository;
+import com.payment.payment.domain.LimitOperation;
+import com.payment.payment.domain.LimitOperationRepository;
 import com.payment.payment.limit.infra.LimitProperties;
 import java.util.ArrayList;
 import java.util.List;

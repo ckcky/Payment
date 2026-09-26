@@ -1,8 +1,8 @@
 package com.payment.payment.limit.infra.persistence;
 
 import com.baomidou.mybatisplus.core.toolkit.Wrappers;
-import com.payment.payment.limit.domain.UserPaymentLimit;
-import com.payment.payment.limit.domain.UserPaymentLimitRepository;
+import com.payment.payment.domain.UserPaymentLimit;
+import com.payment.payment.domain.UserPaymentLimitRepository;
 import java.util.Optional;
 import org.springframework.stereotype.Repository;
 
