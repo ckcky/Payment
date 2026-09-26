@@ -1,4 +1,4 @@
-package com.payment.posting.infra.persistence;
+package com.payment.payment.infra.persistence.posting;
 
 import com.baomidou.mybatisplus.annotation.FieldStrategy;
 import com.baomidou.mybatisplus.annotation.IdType;

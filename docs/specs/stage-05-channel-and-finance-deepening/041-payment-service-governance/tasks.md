@@ -277,7 +277,39 @@
     T15 只需完成适配器归位。
   - **验证**：`./mvnw -B clean test` = **18/18 模块 BUILD SUCCESS**，全量 **1169** 用例 / 0F / 0E
     （= T13 后基线 1166 + 新增 3）。`payment-service` **539**（536 + 3）。
-- [ ] T15 `payment/infra/persistence/`：实现上述聚合的 Entity、Mapper、Repository 适配器。依赖：T14。追溯：FR-010/012。验收：application 无 Mapper 依赖。
+- [x] T15 `payment/infra/persistence/`：实现上述聚合的 Entity、Mapper、Repository 适配器。依赖：T14。追溯：FR-010/012。验收：application 无 Mapper 依赖。
+  - **本 Task 是纯归属迁移（行为零变化）**，按 migration-map §1.2 / §1.4 执行，**只迁包、不改类名与语义**：
+    - `com.payment.posting.infra.persistence.{PendingPostingEntity, PendingPostingMapper,
+      MybatisPendingPostingRepository}` → `com.payment.payment.infra.persistence.posting.*`。
+    - `com.payment.payment.limit.infra.persistence.*`（9 个：三个 Entity / 三个 Mapper /
+      三个 `Mybatis*Repository`）→ `com.payment.payment.infra.persistence.limit.*`。
+    - 子包名 `posting` / `limit` **对齐既有惯例**（`infra/persistence` 下已有 `payment/` 与 `refund/`），
+      不是新造分类。
+    - 共 `git mv` **14 个文件**（12 生产 + 2 测试），其中两个持久化测试**随被测对象同行**：
+      `LimitPersistenceIT`（原与适配器同包）与 `PendingPostingLedgerRealDbTest`（原 `com.payment.posting`）
+      → `payment/infra/persistence/{limit,posting}`。脚本按新目录自动重写 `package` 声明，
+      避免「文件搬了、package 没改」这类只在编译期暴露的低级错误。
+    - 旧目录 `posting/infra/persistence/`、`payment/limit/infra/persistence/`、
+      `test/.../limit/infra/` 均已空。残留自检 `LEFTOVER: none`。
+  - 🔴 **`PaymentApplication.@MapperScan` 必须同步（本 Task 唯一有启动期风险的点）**：
+    该注解是全仓**唯一**的 MapperScan 声明点，两条包路径随之更新为
+    `com.payment.payment.infra.persistence.{limit,posting}`。
+    **漏改不会编译报错、单测也不会红**——只在 Spring 装配 Mapper 时炸
+    `NoSuchBeanDefinitionException`（这条警告就写在 `PaymentApplication` 自己的注释里，
+    却一直没有测试守着）。⇒ 本次把它变成断言（见下）。
+  - **补测（TDD：先红后绿）**：新建 `payment/infra/persistence/PaymentPersistencePlacementTest`（**3 用例**）：
+    ① 挂账三件套归属 `…persistence.posting`；② 限额九件套归属 `…persistence.limit`；
+    ③ **读 `@MapperScan` 注解值，断言含搬迁后的两个包**——把「启动才炸」的坑提前到测试期。
+    **红**：迁移前三条断言分别报 `com.payment.posting.infra.persistence`、
+    `com.payment.payment.limit.infra.persistence`、以及 MapperScan 里仍是旧路径。
+  - **验收项核实（T15 原文）**：`payment/application/**` **无任何 Mapper 依赖**
+    （`grep -rnE "Mapper" payment/application/` 零命中）⇒ FR-010 在 application 侧已成立。
+  - **刻意不做（登记在案）**：`@MapperScan` 里 `com.payment.payment.infra.persistence.refund`
+    与新增的两条其实是**冗余条目**（`…persistence` 已递归覆盖子包，MyBatis 对同名兼容
+    BeanDefinition 静默跳过）——沿用既有写法保持最小变更，不在本 Task 顺手做减法。
+  - **验证**：`./mvnw -B clean test` = **18/18 模块 BUILD SUCCESS**，全量 **1172** 用例 / 0F / 0E
+    （= T14 后基线 1169 + 新增 3）。`payment-service` **542**（539 + 3）。
+    日志中 `NoSuchBeanDefinition` / `ConflictingBeanDefinition` **零命中**（MapperScan 搬迁正确）。
 - [ ] T16 `payment/application/`：实现创建支付，仅经 ChannelGateway 调渠道并应用结果。依赖：T06/T14/T15。追溯：FR-002，INV-003/004/005/006。
 - [ ] T17 `payment/application/`：实现 PaymentResultPort，统一支付/退款结果、终态吸收、账本、订单和消息通知。依赖：T06/T16。追溯：FR-006，INV-002/004/006。
 - [ ] T18 `payment/application/`、`payment/infra/`：迁移退款、UNKNOWN 查询/重试、限额、挂账重放、MQ、Feign 和配置；所有渠道调用经 ChannelGateway。依赖：T16/T17。追溯：FR-003/012，INV-005/006/007。

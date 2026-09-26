@@ -1,4 +1,4 @@
-package com.payment.posting;
+package com.payment.payment.infra.persistence.posting;
 
 import com.baomidou.mybatisplus.annotation.DbType;
 import com.baomidou.mybatisplus.core.config.GlobalConfig;
@@ -16,8 +16,8 @@ import com.payment.posting.application.PostingProperties;
 import com.payment.posting.application.PostingRetryScheduler;
 import com.payment.payment.domain.PendingPosting;
 import com.payment.posting.infra.PostingReplayDispatcher;
-import com.payment.posting.infra.persistence.MybatisPendingPostingRepository;
-import com.payment.posting.infra.persistence.PendingPostingMapper;
+import com.payment.payment.infra.persistence.posting.MybatisPendingPostingRepository;
+import com.payment.payment.infra.persistence.posting.PendingPostingMapper;
 import com.payment.testinfra.RealMysqlTestSupport;
 import com.payment.testinfra.SchemaBootstrap;
 import java.sql.Connection;

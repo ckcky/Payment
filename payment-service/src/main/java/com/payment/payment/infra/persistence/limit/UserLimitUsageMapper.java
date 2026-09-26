@@ -1,4 +1,4 @@
-package com.payment.payment.limit.infra.persistence;
+package com.payment.payment.infra.persistence.limit;
 
 import com.baomidou.mybatisplus.core.mapper.BaseMapper;
 import java.time.LocalDate;
