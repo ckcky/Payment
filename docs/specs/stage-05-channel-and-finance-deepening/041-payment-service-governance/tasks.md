@@ -647,8 +647,82 @@
     无 `APP_ENV` 时均在**任何连接/删除之前** exit 1；三脚本 `bash -n` 通过，`truncate-transactional.py`
     `py_compile` 通过。
   - **第四道门禁（live e2e `deployment/e2e-tests/run.sh`）未跑**：按纪律「只跑单测，不起全链路」，留给 T28。
-- [ ] T21 `payment-service` API 契约测试：替换全部 HTTP 端点并删除旧 Controller/DTO/路径。依赖：T12/T13/T19。追溯：FR-011/013，INV-010。
-- [ ] T22 `order-service/`、`reconciliation-service/`、`fulfillment-service/`、`entitlement-service/`：迁移 Feign/HTTP 调用方。依赖：T21。追溯：FR-011。验收：调用方契约测试。
+- [x] T21 `payment-service` API 契约测试：替换全部 HTTP 端点并删除旧 Controller/DTO/路径。依赖：T12/T13/T19。追溯：FR-011/013，INV-010。
+  - **本 Task 的真实增量**：「替换端点」与「删除旧 Controller/DTO/路径」已在 **T19** 落地（3 个旧
+    Controller 整类删除、`/payments/pay` 与 `/internal/payments/refunds/confirmed-facts` 直接消失、
+    旧 DTO 去数值 ID）。T21 补的是**没有任何测试守着的那一面**：接入层的**形状**
+    ——「Controller 手里握着什么」「HTTP 路径长什么样」。域内单测对此完全隐形：
+    被删的三个旧 Controller 在域内单测里是绿的（重放规则、查询口径本身没变）。
+  - **新建 `payment/api/PaymentApiBoundaryTest`（12 用例，全绿）**，对标 T13 的 `ChannelApiBoundaryTest`
+    （同类问题、同一判据），**判据一律用反射实证而非文本 grep**（改个 import 别名不该能绕过门禁）：
+    - **① 依赖面（FR-009 / SC-009，3 用例）**：6 个 Controller 的字段与构造器参数（含继承来的）
+      不得出现 ① `com.payment.payment.infra..`；② `*Repository` / `*Mapper` / `*Entity`；
+      ③ `com.payment.channel..`（跨域实现）。**domain 聚合不在禁止清单里**（本域领域类型允许作为
+      方法签名使用），与 FR-009 的原文口径一致。
+    - **② 端点表（ADR-0084 决策 3，3 用例）**：每个域 Controller 的路径集合**精确等于**权威表
+      （`containsExactlyInAnyOrder` 而非 `contains`——既防漏迁，也防「顺手多加一个」）。
+      支付 3 条 / 退款 4 条（含 B3 保留项）/ 事实 2 条。
+    - **③ 旧端点不得残留（FR-013，2 用例）**：6 条旧路径逐一断言不存在，另加
+      `noneMatch(startsWith("/internal/payments/refunds"))` 与 `noneMatch(endsWith("/channel-callback"))`
+      ——覆盖 ADR-0084 决策 3 的「不创建转发 / 别名 / `@Deprecated` 兼容层」；
+      并钉住 B7 的 `GET /internal/payments/unknown` 仍在册。
+    - **④ 业务单号寻址（ADR-0063 / B9，1 用例）**：台账重放以 `{idempotencyKey}` 寻址，
+      且全接入层 `noneMatch(contains("{id}"))`。
+    - **⑤ 运维端点开关与路径零变化（B7 / B8，2 用例）**：`UnknownQueueController` 必须带
+      `@ConditionalOnProperty(name="payment.ops.unknown-queue.enabled", matchIfMissing=true)`
+      （**`matchIfMissing=true` 单独断言**——缺省关闭会让 runbook 与 5 条告警规则依赖的排障入口
+      在生产静默消失）；`/internal/limits/**` 三条路径零变化。
+    - **⑥ 重放状态映射（1 用例）**：MockMvc standalone，`NOT_FOUND → 404`、
+      `ALREADY_REPLAYED → 409`、`DONE → 200`，且 409/200 响应回带 `idempotencyKey`。
+  - **阳性对照（红证据取自 `git show 4c23bc2^`）**：
+    - 旧 `UnknownQueueController`：`private final PaymentRepository paymentRepository;`
+      ⇒ `controllersHoldNoPersistencePorts` 必红。
+    - 旧 `PendingPostingAdminController`：`private final PendingPostingRepository repository;`
+      + `@PostMapping("/{id}/replay")` ⇒ 依赖面与 B9 两条断言必红。
+    - 旧 `LimitController`：`private final UserPaymentLimitRepository limitRepository;` ⇒ 必红。
+    - 旧 `PaymentController`：类级 `@RequestMapping("/payments")` + `@PostMapping("/pay")`
+      ⇒ `/payments/pay` 在册、权威端点表两条断言必红。
+    即：本类在改造前**必然失败**，且失败原因正是 T19 要消除的缺陷——门禁不是空转。
+  - **一处实施细节（记录，避免后人重复踩）**：`allPaths` 必须**去重**
+    （`LinkedHashSet`）——`GET`/`PUT` 同路径（`/internal/limits/users/{userId}`）与
+    `POST`/`GET` 同路径（`/api/payments`）会各出现两次。首轮未去重，2 条断言红；
+    本类钉的是**端点集合**而非「方法数」，去重是语义正确的修法（非放宽断言）。
+  - **验证**：`./mvnw -B -pl payment-service -am -o test` = **EXIT=0 / BUILD SUCCESS**；
+    surefire XML 口径 `payment-service` = **79 文件 / 554 用例 / 0F / 0E / 0 skipped**
+    （= T19 基线 542 + 新增 12）。唯一 `[ERROR]` 行仍是已知环境噪声
+    （`Surefire is going to kill self fork JVM`）。
+- [x] T22 `order-service/`、`reconciliation-service/`、`fulfillment-service/`、`entitlement-service/`：迁移 Feign/HTTP 调用方。依赖：T21。追溯：FR-011。验收：调用方契约测试。
+  - **生产调用方迁移（3 条边，全部落在 T19 的同一提交里）**：
+    - `order-service/infra/client/PaymentFeignClient`：`createPayment` 由
+      `@PostMapping("/payments/pay")` → `@PostMapping("/api/payments")`；
+      `refund` 仍打 B3 的 `/internal/payments/refund-command`（**路径与契约零变化**，ADR-0067）。
+    - `reconciliation-service/infra/client/RefundFactsFeignClient`：
+      `@GetMapping("/internal/payments/refunds/confirmed-facts")` →
+      `@GetMapping("/internal/refunds/confirmed-facts")`。
+    - `reconciliation-service/infra/client/PaymentFactsFeignClient`：**路径零变化**
+      （`/internal/payments/confirmed-facts` 不在改名范围）。
+  - **`fulfillment-service` / `entitlement-service` 无 payment 调用方**：按 `@FeignClient` 全仓抽取，
+    fulfillment 只调 `entitlement-service`（`EntitlementFeignClient`），entitlement 无任何 Feign 客户端；
+    按路径串扫描亦零命中。**本 Task 对这两个模块是「确认无待改」而非「跳过」**（登记为负向结论）。
+  - **新建 2 个调用方契约测试（TDD：先红后绿）**：
+    - `order-service/infra/client/PaymentFeignClientContractTest`（**3 用例**）：
+      ① 反射读 `@PostMapping`，方法名 → 路径**精确等于**权威表两条；
+      ② 旧路径 `/payments/pay` 与 `/payments` 不得残留；
+      ③ 每个声明的 Feign 方法都必须带 `@PostMapping`（漏注解的 Feign 方法只在**启动期**才炸，
+      编译与单测都不会发现）。
+    - `reconciliation-service/infra/client/FactsFeignClientContractTest`（**4 用例**）：
+      ① 支付事实路径零变化；② 退款事实路径已正名；③ 旧前缀
+      `/internal/payments/refunds/**` 不得残留；④ 两个客户端各用独立 `contextId`
+      （`paymentFactsClient` / `refundFactsClient`）——Feign 子上下文串味会让 resilience 配置互相污染。
+    - **为什么必须是独立测试**：Feign 路径是**字符串注解**，改错了既不编译报错、也不让本服务任何单测变红；
+      要等请求真的打到 payment-service 才 404。对账尤其危险——它是**批处理**，错了会静默少拉一整个期间的事实。
+  - **顺带修正（登记在案）**：`RefundFactsFeignClient` 的类 javadoc 仍把
+    `/internal/payments/refunds/**` 描述为**当前**前缀（spec 038 时期的口径），
+    与代码里的 `@GetMapping` 已不一致 ⇒ 改写为 041 口径，并保留 015/P3 与 038 的历史沿革叙述。
+  - **验证**：`./mvnw -B -pl order-service,reconciliation-service -am -o test` = **EXIT=0 / BUILD SUCCESS**；
+    surefire XML 口径 `order-service` = **19 文件 / 76 用例 / 0F / 0E**（含新增 3）、
+    `reconciliation-service` = **28 文件 / 161 用例 / 0F / 0E**（含新增 4）。
+    唯一 `[ERROR]` 行仍是已知环境噪声。
 - [ ] T23 `deployment/mock-channel-web/`、`deployment/e2e-tests/`、`deployment/demo/`、`deployment/performance/`：迁移 API 调用、回调和演示脚本。依赖：T21。追溯：FR-011/015。
 - [ ] T24 旧源码/资源：删除旧顶层包、API、DTO、配置、兼容垫片和对应测试。依赖：T11–T23。追溯：FR-013。验收：负向 `rg` 与编译。
 - [ ] T25 `deployment/architecture-tests/`：新增双域、四层、Controller、Mapper、插件目录门禁及阳性对照。依赖：T24。追溯：FR-014，INV-003/009/010。
