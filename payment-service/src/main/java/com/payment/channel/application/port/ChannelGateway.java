@@ -8,18 +8,20 @@ package com.payment.channel.application.port;
 //   留在 port 接口上，Payment 只见 com.payment.channel.application.port.ChannelGateway，
 //   编译期看不到 DefaultChannelGateway，边界因此成立。代价是 port → impl 的包内反向依赖，
 //   属 Channel 域内部事务，不跨越域边界。
-import com.payment.channel.application.ChargeRequest;
-import com.payment.channel.application.DefaultChannelGateway;
-import com.payment.channel.application.ChannelRegistry;
 import com.payment.channel.application.ChannelResult;
+import com.payment.channel.application.ChannelRegistry;
 import com.payment.channel.application.ChannelRouter;
+import com.payment.channel.application.DefaultChannelGateway;
 import com.payment.channel.application.PaymentChannel;
 import com.payment.channel.application.QueryStatusRequest;
 import com.payment.channel.application.RefundRequest;
 import com.payment.channel.application.RouteContext;
 import com.payment.common.core.dye.DyeMode;
+import com.payment.common.dto.channel.ChannelPayCommand;
+import com.payment.common.dto.channel.ChannelPayReceipt;
 import com.payment.common.dto.channel.PaymentScene;
 
+import java.util.Optional;
 import java.util.Set;
 
 /**
@@ -37,20 +39,24 @@ import java.util.Set;
  *
  * <p><b>与 038 的关系</b>：038 把渠道网关件整体搬进顶层包 {@code com.payment.channel..}，
  * 建立了<b>物理包边界</b>；本门面在此之上补<b>调用边界</b>——包边界只保证「Payment 不编译依赖
- * 渠道实现类」这一件事需要靠人守，门面把「Payment 能用渠道域做什么」收敛成 6 个方法。</p>
+ * 渠道实现类」这一件事需要靠人守，门面把「Payment 能用渠道域做什么」收敛成少数几个方法。</p>
  *
- * <h3>方法族（FR-007 的三个核心方法 + 能力查询）</h3>
+ * <h3>方法族</h3>
  * <ul>
- *   <li>{@link #pay} / {@link #refund} / {@link #query}：三个核心调用入口；</li>
+ *   <li>{@link #pay}：<b>扣款模板方法</b>（spec 041 / T16 / FR-004）——入向说 common-dto 的
+ *       {@link ChannelPayCommand}，出向说 {@link ChannelPayReceipt}，渠道单的开立与收敛
+ *       全部收在渠道域内；</li>
+ *   <li>{@link #refund} / {@link #query}：反向路径入口（spec 041 / T18 迁移其契约口径）；</li>
  *   <li>{@link #route}：正向选路（只产出渠道码，不接触渠道协议）——Payment 需要在<b>建单之前</b>
  *       拿到最终渠道码参与幂等键与落库（FR-023），故选路也必须经门面；</li>
+ *   <li>{@link #recordedChannelCode}：只读回带（幂等重放路径需要「首次那笔的真实渠道码」，
+ *       而 {@code payments} 表不持有该列）；</li>
  *   <li>{@link #supportedScenes} / {@link #registeredChannelCodes}：编排层与只读管理端点需要的
  *       能力查询。</li>
  * </ul>
  *
  * <h3>行为零变化（NFR-2）</h3>
- * <p>本门面是<b>机械替换</b>：解析语义、未注册时的错误、路由回落规则与改造前逐字一致。
- * 既有单测断言零修改。</p>
+ * <p>本门面是<b>机械替换</b>：解析语义、未注册时的错误、路由回落规则与改造前逐字一致。</p>
  */
 public interface ChannelGateway {
 
@@ -63,8 +69,29 @@ public interface ChannelGateway {
      */
     String route(RouteContext context);
 
-    /** 扣款：按<b>调用方给出的</b>渠道码精确解析渠道实现后调用（门面不选路）。 */
-    ChannelResult pay(String channelCode, ChargeRequest request);
+    /**
+     * 扣款（spec 041 / T16 模板方法，FR-004 / FR-002）。
+     *
+     * <p>固定执行：<b>命令校验 → 幂等创建/复用渠道单 → 定位插件 → 外部调用（含内联重试）
+     * → 收敛 → 返回回执</b>。四件事的归属因此明确：</p>
+     * <ul>
+     *   <li><b>渠道单</b>（{@code channel_orders}）由渠道域自己开、自己收敛、自己落库
+     *       ——Payment 既不 new、不 save，也不调渠道单服务（INV-003）；</li>
+     *   <li><b>幂等</b>：Payment 1:1 ChannelOrder 的幂等键是 {@code paymentNo}，
+     *       同一支付单重复调用 MUST 复用同一条渠道单，绝不新建第二条；</li>
+     *   <li><b>重试</b>：可重试性只看通信响应码，而回执刻意不携带响应码
+     *       （见 {@code ChargeRetryPolicy} 的 javadoc），故重试环只能留在渠道域；</li>
+     *   <li><b>收敛只发生一次</b>：携带本次真实的重试次数一次性落库（ADR-0013
+     *       「重试不落库，最终一次性写入」）。</li>
+     * </ul>
+     *
+     * <p><b>凭证语义（INV-6）</b>：回执携带 {@code credential} 即「渠道已受理、买家尚未付款」
+     * ——此时渠道单<b>不</b>收敛（保持待付款），调用方 MUST NOT 走成功路径。</p>
+     *
+     * @param command 扣款指令（{@code channelCode} 由调用方按 {@link #route} 结果给定，
+     *                门面<b>不</b>重新选路：换渠道扣款等于用别人的流水号去收钱）
+     */
+    ChannelPayReceipt pay(ChannelPayCommand command);
 
     /**
      * 退款：按<b>调用方给出的</b>渠道码精确解析渠道实现后调用。
@@ -91,7 +118,7 @@ public interface ChannelGateway {
      *
      * <p>{@code mode == null} ⇒ 不施加额外模态（沿用当前染色上下文）。</p>
      *
-     * @param mode 本次调用应使用的模态（通常取自 attempt 行的落库值）；{@code null} 表示不覆盖
+     * @param mode 本次调用应使用的模态（通常取自渠道单行的落库值）；{@code null} 表示不覆盖
      */
     ChannelResult refund(String channelCode, DyeMode mode, RefundRequest request);
 
@@ -117,6 +144,22 @@ public interface ChannelGateway {
 
     /** 当前已注册的全部渠道码（大写、不可变；只读管理端点与错误信息拼装用）。 */
     Set<String> registeredChannelCodes();
+
+    /**
+     * 该支付单<b>已记录</b>的渠道码（只读回带；幂等重放路径用）。
+     *
+     * <p>渠道身份记在 {@code channel_orders.channel_code}，而 {@code payments} 表无该列。
+     * 幂等重复请求返回首次结果时，调用方若回显自己请求里的 {@code channelCode}，
+     * 在「不指定渠道、由 Router 选路」的场景下会得到 {@code null}——收银台与排障都会拿到错误信息
+     * （Feature 028 / FR-027）。</p>
+     *
+     * <p>本方法<b>只读</b>且只回带一个字符串：调用方因此不必持有渠道单仓储
+     * （那会让 Payment 直接读 ChannelOrder，违反 INV-003）。</p>
+     *
+     * @return 已记录的渠道码；该支付单尚无渠道单、或行上渠道码为空时返回
+     *         {@link Optional#empty()}（由调用方决定回落到路由结果）
+     */
+    Optional<String> recordedChannelCode(String paymentNo);
 
     /**
      * 反向路径的<b>先验校验</b>（INV-6）：确认该渠道码可解析，未注册即抛

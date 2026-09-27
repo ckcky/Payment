@@ -4,7 +4,9 @@ import com.payment.common.core.observability.BusinessMetrics;
 import com.payment.common.core.observability.MicrometerBusinessMetrics;
 import com.payment.common.core.observability.StructuredAuditLogger;
 import com.payment.channel.application.ChannelResult;
-import com.payment.payment.application.reliability.PaymentRetryService;
+import com.payment.channel.application.DefaultChannelGateway;
+import com.payment.channel.application.SingleChannelRegistry;
+import com.payment.channel.application.port.ChannelGateway;
 import com.payment.payment.application.PaymentPersistence;
 import com.payment.payment.domain.Payment;
 import com.payment.payment.domain.PaymentStatus;
@@ -31,12 +33,12 @@ class PaymentMetricsTest {
     private final StructuredAuditLogger audit = new StructuredAuditLogger();
 
     private PaymentApplicationService appService(MockChannelAdapter channel) {
-        PaymentResultProcessor processor =
-                new PaymentResultProcessor(payments, attempts, order);
-        PaymentRetryService retryService = new PaymentRetryService(channel,
-                PaymentTestStack.fastRetryConfig(), metrics);
+        // spec 041 / T16：扣款（开渠道单 / 内联重试 / 收敛）收进网关模板方法。
+        ChannelGateway gateway = new DefaultChannelGateway(
+                new SingleChannelRegistry(channel), null, null, attempts,
+                PaymentTestStack.fastRetryPolicy());
         return new PaymentApplicationService(payments, new PaymentPersistence(payments),
-                retryService, order, metrics, audit, attempts);
+                order, metrics, audit, gateway);
     }
 
     private CreatePaymentCommand command(String idempotencyKey) {

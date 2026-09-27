@@ -3,14 +3,20 @@ package com.payment.payment.application.reliability;
 import com.payment.common.core.observability.BusinessMetrics;
 import com.payment.common.core.observability.MicrometerBusinessMetrics;
 import com.payment.common.core.observability.StructuredAuditLogger;
+import com.payment.common.dto.channel.ChannelPayCommand;
+import com.payment.common.dto.channel.ChannelPayReceipt;
+import com.payment.common.dto.channel.ChannelPayStatus;
 import com.payment.payment.application.PaymentResultProcessor;
 import com.payment.payment.application.PaymentUnknownResolutionService;
 import com.payment.channel.application.ChannelResult;
 import com.payment.channel.application.ChargeRequest;
-import com.payment.payment.application.reliability.PaymentRetryService.RetryOutcome;
+import com.payment.channel.application.DefaultChannelGateway;
 import com.payment.channel.application.PaymentChannel;
 import com.payment.channel.application.QueryStatusRequest;
 import com.payment.channel.application.RefundRequest;
+import com.payment.channel.application.SingleChannelRegistry;
+import com.payment.channel.application.port.ChannelGateway;
+import com.payment.channel.infra.config.ChargeRetryProperties;
 import com.payment.payment.domain.Payment;
 import com.payment.channel.domain.ChannelOrder;
 import com.payment.channel.domain.ChannelOrderRepository;
@@ -31,6 +37,11 @@ import static org.assertj.core.api.Assertions.assertThat;
 /**
  * 可靠性指标测试（spec US5 / FR-010 / ADR-0015）：
  * 超时、重试、重试耗尽、主动查询均产出对应业务计数；UNKNOWN 收敛产出**真实**时长（非零）。
+ *
+ * <p><b>spec 041 / T16</b>：重试环已随「外部调用 → 收敛」下沉进渠道网关的模板方法
+ * （{@code DefaultChannelGateway#pay}），原先注入的 {@code PaymentRetryService} 已删除；
+ * {@code payment.retry} / {@code payment.retry_exhausted} 两个计数改由网关在重试环内发出。
+ * 断言语义不变，只是调用入口从「重试服务」换成「网关扣款」。</p>
  */
 class ReliabilityMetricsTest {
 
@@ -72,8 +83,17 @@ class ReliabilityMetricsTest {
             new PaymentResultProcessor(payments, attempts, order);
     private final PaymentUnknownResolutionService resolution =
             new PaymentUnknownResolutionService(payments, processor, metrics, new StructuredAuditLogger());
-    private final PaymentRetryService retryService =
-            new PaymentRetryService(channel, config, metrics);
+    /** 渠道扣款重试策略（spec 041 / T16：重试环已下沉进网关模板方法）。 */
+    private final ChargeRetryProperties retryConfig = new ChargeRetryProperties();
+    /**
+     * 渠道网关（spec 041 / T16）：扣款模板方法在此执行「开渠道单 → 内联重试 → 收敛」。
+     *
+     * <p>用<b>独立的</b>渠道单仓储，避免与 {@link #attempts}（反向路径夹具）互相干扰
+     * ——本测试只关心重试环发出的计数与回执，不关心渠道单的落库位置。</p>
+     */
+    private final ChannelGateway gateway = new DefaultChannelGateway(
+            new SingleChannelRegistry(channel), null, null, new InMemoryChannelOrderRepository(),
+            retryConfig, metrics);
     private final ChannelQueryService queryService =
             new ChannelQueryService(payments, channel, resolution, config, metrics);
 
@@ -105,19 +125,17 @@ class ReliabilityMetricsTest {
 
     @Test
     void transportFailureRetryAndExhaustionEmitCounters() {
-        config.setRetryMaxAttempts(2); // 含首次共 2 次渠道调用
-        config.setRetryBackoff(List.of(Duration.ofMillis(1)));
+        retryConfig.setRetryMaxAttempts(2); // 含首次共 2 次渠道调用
+        retryConfig.setRetryBackoff(List.of(Duration.ofMillis(1)));
         channel.chargeResult = ChannelResult.timeout("blip");
-        savePayment(2L, 20L, PaymentStatus.PROCESSING);
 
         // 通信失败在本次调用内联重放一次后耗尽（ADR-0012/0013）
-        RetryOutcome outcome = retryService.chargeWithRetry(null);
+        ChannelPayReceipt receipt = gateway.pay(ChannelPayCommand.of("PM-retry-1", 100L, "CNY", "MOCK"));
 
-        assertThat(outcome.retries()).isEqualTo(1);
         assertThat(countOf("payment.retry")).isEqualTo(1.0);
         assertThat(countOf("payment.retry_exhausted")).isEqualTo(1.0);
-        assertThat(outcome.result().reason()).isEqualTo(PaymentRetryService.EXHAUSTED_REASON);
-        assertThat(outcome.result().status()).isEqualTo(ChannelResult.Status.UNKNOWN);
+        assertThat(receipt.reason()).isEqualTo(DefaultChannelGateway.EXHAUSTED_REASON);
+        assertThat(receipt.status()).isEqualTo(ChannelPayStatus.UNKNOWN);
     }
 
     @Test

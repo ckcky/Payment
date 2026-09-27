@@ -1,7 +1,6 @@
 package com.payment.payment.application.reliability;
 
 import java.time.Duration;
-import java.util.List;
 import org.springframework.boot.context.properties.ConfigurationProperties;
 import org.springframework.stereotype.Component;
 
@@ -20,12 +19,11 @@ public class ReliabilityConfig {
     /** 超时扫描调度间隔（毫秒），由 {@code @Scheduled(fixedDelay)} 使用（ADR-0004）。默认 10000ms。 */
     private long timeoutScanIntervalMs = 10_000;
 
-    /** 幂等调用重试上限（含首次），默认 3（ADR-0005）。 */
-    private int retryMaxAttempts = 3;
-
-    /** 重试退避序列，默认 1s / 2s / 4s（ADR-0005）。 */
-    private List<Duration> retryBackoff = List.of(
-            Duration.ofSeconds(1), Duration.ofSeconds(2), Duration.ofSeconds(4));
+    // ⚠️ spec 041 / T16：`retry-max-attempts` 与 `retry-backoff` 两个键**已迁出本类**。
+    // 重试语义随「外部调用 → 收敛」一并下沉进渠道域（可重试性只看通信响应码，而跨域回执
+    // 刻意不携带响应码 ⇒ 只有渠道域判得了「要不要重放」，见 ChargeRetryPolicy 的 javadoc）。
+    // 两个键的**配置名与环境变量名保持不变**，现由
+    // com.payment.channel.infra.config.ChargeRetryProperties 绑定（同一前缀、键集不相交）。
 
     /** UNKNOWN 主动查询尝试上限，达到后停止自动查询（ADR-0003）。默认 5。 */
     private int queryMaxAttempts = 5;
@@ -47,22 +45,6 @@ public class ReliabilityConfig {
 
     public void setTimeoutScanIntervalMs(long timeoutScanIntervalMs) {
         this.timeoutScanIntervalMs = timeoutScanIntervalMs;
-    }
-
-    public int getRetryMaxAttempts() {
-        return retryMaxAttempts;
-    }
-
-    public void setRetryMaxAttempts(int retryMaxAttempts) {
-        this.retryMaxAttempts = retryMaxAttempts;
-    }
-
-    public List<Duration> getRetryBackoff() {
-        return retryBackoff;
-    }
-
-    public void setRetryBackoff(List<Duration> retryBackoff) {
-        this.retryBackoff = retryBackoff;
     }
 
     public int getQueryMaxAttempts() {

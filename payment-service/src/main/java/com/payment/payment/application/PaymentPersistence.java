@@ -3,6 +3,7 @@ package com.payment.payment.application;
 import com.payment.common.core.error.BizException;
 import com.payment.common.core.error.ErrorCodes;
 import com.payment.channel.application.ChannelResult;
+import com.payment.common.dto.channel.ChannelPayStatus;
 import com.payment.payment.domain.Payment;
 import com.payment.payment.domain.PaymentRepository;
 import com.payment.payment.domain.PaymentStatus;
@@ -136,6 +137,22 @@ public class PaymentPersistence {
         Payment payment = requirePayment(paymentId);
         PaymentStatus fromStatus = payment.getStatus();
         boolean changed = PaymentResultApplier.applyPayment(payment, result);
+        paymentRepository.save(payment);
+        return new AppliedPayment(payment, fromStatus, changed);
+    }
+
+    /**
+     * 跨域口径重载（spec 041 / T16）：扣款路径拿到的是 common-dto 的
+     * {@code ChannelPayReceipt}（三档结论），不再经渠道域内部件 {@code ChannelResult}。
+     *
+     * <p>语义与上面的重载逐字相同（同一状态机、同一落库），只是结果类型不同；
+     * 回调路径仍走 {@code ChannelResult} 重载，待 spec 041 / T17 统一。</p>
+     */
+    @Transactional
+    public AppliedPayment applyAndPersist(Long paymentId, ChannelPayStatus status, String reason) {
+        Payment payment = requirePayment(paymentId);
+        PaymentStatus fromStatus = payment.getStatus();
+        boolean changed = PaymentResultApplier.applyPayment(payment, status, reason);
         paymentRepository.save(payment);
         return new AppliedPayment(payment, fromStatus, changed);
     }

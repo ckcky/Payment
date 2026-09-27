@@ -5,14 +5,11 @@ import com.payment.common.core.error.ErrorCodes;
 import com.payment.common.core.observability.BusinessMetrics;
 import com.payment.common.core.observability.StructuredAuditLogger;
 import com.payment.channel.application.port.ChannelGateway;
-import com.payment.channel.application.ChannelOrderService;
-import com.payment.channel.application.ChannelResult;
-import com.payment.channel.application.ChargeRequest;
-import com.payment.channel.application.PaymentChannel;
-import com.payment.channel.domain.ChannelOrder;
+import com.payment.common.dto.channel.ChannelPayCommand;
+import com.payment.common.dto.channel.ChannelPayReceipt;
+import com.payment.common.dto.channel.ChannelPayStatus;
 import com.payment.common.dto.rpc.CreatePaymentRequest;
 import com.payment.channel.application.RouteContext;
-import com.payment.payment.application.reliability.PaymentRetryService;
 import com.payment.payment.domain.Payment;
 import com.payment.payment.domain.PaymentRepository;
 import com.payment.payment.domain.PaymentStatus;
@@ -22,7 +19,7 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 
 /**
- * 支付意图创建（T037）：幂等受理、创建支付与尝试、调用渠道并应用结果。
+ * 支付意图创建（T037）：幂等受理、创建支付、经渠道网关扣款并应用结果。
  *
  * <p>幂等键以 {@code payment:create} 作用域登记：先于扣款登记（避免并发重复重复扣款），
  * 重复请求返回首次结果。</p>
@@ -30,6 +27,13 @@ import org.springframework.stereotype.Service;
  * <p><b>选路（Feature 028 / FR-023，ADR-0073）</b>：选路 MUST 发生在<b>建单之前</b>——
  * 以最终 {@code channelCode} 参与幂等键构造与支付单落库，<b>不得先落库再改写</b>
  * （否则出现「建单用 A、请求发往 B」的不一致窗口）。</p>
+ *
+ * <h3>spec 041 / T16：本类不再接触渠道单（INV-003）</h3>
+ * <p>改造前本类经 {@code ChannelOrderService} 亲自开渠道单、亲自收敛渠道单，
+ * 并在幂等重放路径上读渠道单取渠道码——那是<b>Payment 读写 ChannelOrder</b>，
+ * 违反 INV-003。spec 041 把整段收进 {@link ChannelGateway#pay} 的模板方法：
+ * 本类只说两个 common-dto 契约（{@link ChannelPayCommand} 进、{@link ChannelPayReceipt} 出），
+ * 连 {@code ChannelResult} 都不再出现在本类的签名里。</p>
  */
 @Service
 public class PaymentApplicationService {
@@ -40,24 +44,16 @@ public class PaymentApplicationService {
 
     private final PaymentRepository paymentRepository;
     private final PaymentPersistence paymentPersistence;
-    private final PaymentRetryService retryService;
     private final OrderGateway orderGateway;
     private final LedgerPostingGateway ledgerGateway;
     private final BusinessMetrics metrics;
     private final StructuredAuditLogger auditLogger;
     /**
-     * 渠道网关门面（spec 037 / FR-007 / INV-1）：本类<b>只</b>经它接触渠道网关——
-     * {@code ChannelRegistry} / {@code ChannelRouter} 是网关域私有实现，不得出现在资金动作域。
+     * 渠道网关门面（spec 037 / FR-007 / INV-1；spec 041 / T16）：本类<b>只</b>经它接触渠道网关——
+     * {@code ChannelRegistry} / {@code ChannelRouter} / {@code ChannelOrderService} 都是网关域
+     * 内部件，不得出现在资金动作域。
      */
     private final ChannelGateway channelGateway;
-    /**
-     * 渠道单服务（spec 041）：渠道单是<b>渠道层的订单</b>，其开单 / 收敛 / 落库全部由渠道域承担。
-     *
-     * <p>本类经它完成三件事：开渠道单（拿到渠道侧身份）、收敛渠道单（落渠道事实）、
-     * 查渠道单（幂等重放时取回真实渠道码）。<b>不 new、不 save 渠道单，也不写
-     * {@code channel_orders} 表</b>。</p>
-     */
-    private final ChannelOrderService channelOrderService;
     /** spec 029 / FR-201 / T28：`mq.enabled=true` 时存在，走事务消息；否则回落同步 Feign（FR-306）。 */
     private final PaymentEventPublisher mq;
 
@@ -65,46 +61,38 @@ public class PaymentApplicationService {
     @Autowired
     public PaymentApplicationService(PaymentRepository paymentRepository,
                                      PaymentPersistence paymentPersistence,
-                                     PaymentRetryService retryService,
                                      OrderGateway orderGateway,
                                      LedgerPostingGateway ledgerGateway,
                                      BusinessMetrics metrics,
                                      StructuredAuditLogger auditLogger,
                                      ChannelGateway channelGateway,
-                                     ChannelOrderService channelOrderService,
                                      ObjectProvider<PaymentEventPublisher> mqProvider) {
         this.paymentRepository = paymentRepository;
         this.paymentPersistence = paymentPersistence;
-        this.retryService = retryService;
         this.orderGateway = orderGateway;
         this.ledgerGateway = ledgerGateway;
         this.metrics = metrics;
         this.auditLogger = auditLogger;
         this.channelGateway = channelGateway;
-        this.channelOrderService = channelOrderService;
         this.mq = mqProvider == null ? null : mqProvider.getIfAvailable();
     }
 
     /**
      * 兼容构造（不接账本）：空记账网关（测试/账本未接入场景）；无注册表、无 Router 的门面。
-     *
-     * <p><b>spec 041</b>：{@code channelOrderService} 由调用方给出（测试传内存渠道单仓储），
-     * 它是支付主链的<b>必需</b>协作者——渠道单不再由 payment 侧代开。</p>
      */
     public PaymentApplicationService(PaymentRepository paymentRepository,
                                      PaymentPersistence paymentPersistence,
-                                     PaymentRetryService retryService,
                                      OrderGateway orderGateway,
                                      BusinessMetrics metrics,
                                      StructuredAuditLogger auditLogger,
-                                     ChannelOrderService channelOrderService) {
-        this(paymentRepository, paymentPersistence, retryService, orderGateway,
+                                     ChannelGateway channelGateway) {
+        this(paymentRepository, paymentPersistence, orderGateway,
                 facts -> {
-                }, metrics, auditLogger, ChannelGateway.none(), channelOrderService, null);
+                }, metrics, auditLogger, channelGateway, null);
     }
 
     /**
-     * 账本兼容构造（Feature 028 / FR-036）：保留既有 7 参重载签名，内部包装为
+     * 账本兼容构造（Feature 028 / FR-036）：保留既有重载签名，内部包装为
      * 「<b>单通道注册表 + 恒等路由</b>」——{@code route()} 恒返回该通道 code，
      * 且显式渠道校验恒通过。既有测试零改动（SC-012）。
      *
@@ -113,45 +101,41 @@ public class PaymentApplicationService {
      */
     public PaymentApplicationService(PaymentRepository paymentRepository,
                                      PaymentPersistence paymentPersistence,
-                                     PaymentRetryService retryService,
                                      OrderGateway orderGateway,
                                      LedgerPostingGateway ledgerGateway,
                                      BusinessMetrics metrics,
                                      StructuredAuditLogger auditLogger,
-                                     PaymentChannel singleChannel,
-                                     ChannelOrderService channelOrderService) {
-        this(paymentRepository, paymentPersistence, retryService, orderGateway, ledgerGateway,
-                metrics, auditLogger, ChannelGateway.ofSingleChannel(singleChannel),
-                channelOrderService, null);
+                                     com.payment.channel.application.PaymentChannel singleChannel) {
+        this(paymentRepository, paymentPersistence, orderGateway, ledgerGateway,
+                metrics, auditLogger, ChannelGateway.ofSingleChannel(singleChannel), null);
     }
 
     /**
-     * 支付（spec 041）：应用服务主入口，流程固定为五步。
+     * 支付（spec 041）：应用服务主入口，流程固定为四步。
      *
      * <ol>
      *   <li><b>参数校验</b>：字段级由 Controller 的 {@code @Valid} 完成，此处做命令构造与
      *       领域不变量（金额 &gt; 0 由 {@link Payment} 聚合构造器保证）；</li>
      *   <li><b>建单</b>：选路 → 落库（幂等键兜底，重复请求返回首次结果）；</li>
-     *   <li><b>调用下游</b>：经渠道网关扣款（事务之外，通信失败内联退避重放）；</li>
-     *   <li><b>处理返回结果</b>：凭证 / 终态分支 → 落库 → 记账 → 通知 order；</li>
-     *   <li><b>返回结果</b>：{@link PayResult}（支付单 + 权威渠道码 + 可选付款链接）。</li>
+     *   <li><b>调用渠道</b>：{@link ChannelGateway#pay} 的模板方法（开渠道单 → 外部调用 →
+     *       收敛，全在渠道域内，事务之外）；</li>
+     *   <li><b>应用结果</b>：关联渠道单号 → 落库 → 记账 → 通知 order → 返回结果。</li>
      * </ol>
      *
      * <p>幂等以数据库唯一约束 {@code uk_payments_idempotency_key} 兜底（非进程内内存登记）：
      * 先按幂等键回查，未命中则插入；并发/重启后的重复插入撞唯一约束，捕获后回查返回首次结果。
-     * 持久化（插入待处理 / 应用渠道结果落库）各自为独立短事务（见 {@link PaymentPersistence}），
-     * 而外部渠道调用与跨服务履约 RPC 均运行在事务之外，
-     * 避免 DB 连接被网络调用长期占用（雪崩风险）。履约 RPC 失败不回滚支付成功事实。</p>
+     * 持久化各自为独立短事务（见 {@link PaymentPersistence}），而外部渠道调用与跨服务履约 RPC
+     * 均运行在事务之外，避免 DB 连接被网络调用长期占用（雪崩风险）。履约 RPC 失败不回滚支付成功事实。</p>
      */
     public PayResult pay(CreatePaymentRequest request) {
         return pay(CreatePaymentCommand.from(request));
     }
 
     /**
-     * 支付（命令形态，五步流水线本体）。
+     * 支付（命令形态，流水线本体）。
      *
      * <p>本方法只做<b>编排</b>：每一步的实现细节都在对应私有方法里，
-     * 任何一步的分支都不得回写到本方法（spec 041：编排方法 MUST 可逐行读出五步）。</p>
+     * 任何一步的分支都不得回写到本方法（spec 041：编排方法 MUST 可逐行读出各步）。</p>
      */
     public PayResult pay(CreatePaymentCommand cmd) {
         // 1 参数校验与命令构造
@@ -162,41 +146,17 @@ public class PaymentApplicationService {
         PaymentPersistence.PendingPayment pending = paymentPersistence.insertPending(command, routedChannelCode);
         if (!pending.created()) {
             metrics.counter("payment.duplicate", 1.0, "module", MODULE);
-            return new PayResult(pending.payment(), channelCodeOf(pending.payment(), routedChannelCode), null);
+            return new PayResult(pending.payment(),
+                    channelCodeOf(pending.payment(), routedChannelCode), null);
         }
         metrics.counter("payment.initiated", 1.0, "module", MODULE);
 
-        // 3 开渠道单（渠道侧事务）并关联回支付单
-        String channelNo = openChannelOrder(pending.payment(), routedChannelCode);
+        // 3 调用渠道：扣款模板方法（开单 / 重试 / 收敛都在渠道域内；事务之外）
+        ChannelPayReceipt receipt =
+                channelGateway.pay(toPayCommand(command, routedChannelCode, pending.payment()));
 
-        // 4 调用下游：渠道扣款（事务之外，通信失败内联退避重放）
-        PaymentRetryService.RetryOutcome outcome = chargeChannel(pending.payment(), command, routedChannelCode);
-
-        // 5 处理返回结果：渠道单先收敛（渠道侧事务），再推进支付单（payment 侧事务）
-        return applyChannelResult(pending.payment(), routedChannelCode, channelNo, outcome);
-    }
-
-    /**
-     * 步骤 3：开渠道单并把它关联回支付单。
-     *
-     * <p><b>为什么是渠道层开单</b>：渠道单就是渠道层的订单——渠道身份（{@code channelNo}）、
-     * 渠道模态、收敛终态都是渠道侧的事实，只有渠道域知道怎么成形。改造前由
-     * {@code PaymentPersistence} 在同一事务里代开，等于把渠道域的生命周期写进资金动作域。</p>
-     *
-     * <p><b>事务（spec 041 / D2）</b>：开单是渠道侧独立事务，关联是 payment 侧独立事务。
-     * 开单失败 ⇒ 支付单停在 {@code PENDING}，由主动查询 / 超时扫描兜底，不伪造渠道事实。</p>
-     *
-     * <p><b>spec 041 / T16+T20</b>：关联回支付单的是渠道单的<b>业务单号</b>（{@code CH}+雪花），
-     * 不再是 {@code channel_orders.id} 数值主键——{@code payments} 表因此不再持有跨域数值 ID
-     * （ADR-0063）。</p>
-     *
-     * @return 渠道网关业务单号（{@code CH}+雪花），后续收敛与幂等回放都用它寻址
-     */
-    private String openChannelOrder(Payment payment, String channelCode) {
-        ChannelOrder order = channelOrderService.openChannelOrder(
-                payment.getPaymentNo(), channelCode, payment.getAmountMinor(), payment.getCurrencyCode());
-        paymentPersistence.attachChannelOrder(payment.getId(), order.getChannelNo());
-        return order.getChannelNo();
+        // 4 应用结果：关联渠道单号 → 推进支付单 → 记账与下游编排
+        return applyChannelResult(pending.payment(), routedChannelCode, receipt);
     }
 
     /**
@@ -218,52 +178,48 @@ public class PaymentApplicationService {
     }
 
     /**
-     * 步骤 3：调用渠道扣款。
+     * 步骤 3：把平台意图翻译成跨域扣款指令（FR-002 / spec 041 / T16）。
      *
-     * <p>本方法只负责「把平台意图翻译成渠道契约并调用」，<b>不做任何「要不要调用」的判断</b>——
-     * 那是渠道网关域的派发策略（spec 041 / FR-021）。</p>
+     * <p>本方法只做<b>翻译</b>，不做任何「要不要调用」「怎么重试」「怎么收敛」的判断——
+     * 那些都是渠道域的事（{@link ChannelGateway#pay} 模板方法 + 派发策略）。</p>
+     *
+     * <p>入向契约<b>不</b>携带 {@code channelNo}：渠道单号由渠道域铸造并随回执回带
+     * （见 {@link ChannelPayCommand} 的 javadoc）。</p>
      */
-    private PaymentRetryService.RetryOutcome chargeChannel(Payment payment, CreatePaymentCommand cmd,
-                                                           String channelCode) {
-        // spec 041：场景能力校验与回调地址拼装<b>都不再是 payment 层的事</b>——
-        //   场景是否被支持由渠道网关在派发前裁决（GateWay / 渠道实现自校验，INV-8「不静默降级」在网关侧守）；
+    private ChannelPayCommand toPayCommand(CreatePaymentCommand cmd, String channelCode, Payment payment) {
+        // spec 041：场景能力校验与回调地址拼装都不再是 payment 层的事——
+        //   场景是否被支持由渠道网关在派发前裁决（INV-8「不静默降级」在网关侧守）；
         //   回调地址由各渠道 plugin 读自己的配置拼装（通知地址/跳回地址怎么写是渠道协议细节）。
-        // 本方法只做一件事：把平台意图翻译成渠道契约并调用。
-        //
-        // 渠道扣款在事务之外执行；通信失败在本次请求内联退避重放（ADR-0012/0013 修订），
-        // 重试期间不落库，最终结果与重试次数一次性写入。
-        return retryService.chargeWithRetry(new ChargeRequest(payment.getPaymentNo(),
-                cmd.amountMinor(), cmd.currencyCode(), channelCode,
-                null, null, null, null, null, null, cmd.orderNo()));
+        return new ChannelPayCommand(payment.getPaymentNo(), cmd.amountMinor(),
+                cmd.currencyCode(), channelCode,
+                null, null, null, null, null, null, null, cmd.orderNo());
     }
 
-    /** 步骤 4：应用渠道返回结果（凭证 / 终态两条分支），步骤 5 在此一并返回。 */
-    private PayResult applyChannelResult(Payment payment, String channelCode, String channelNo,
-                                         PaymentRetryService.RetryOutcome outcome) {
-        ChannelResult result = outcome.result();
+    /** 步骤 4：应用渠道回执（凭证 / 终态两条分支）。 */
+    private PayResult applyChannelResult(Payment payment, String channelCode, ChannelPayReceipt receipt) {
+        // 4a：把渠道单业务单号关联回支付单（PENDING → PROCESSING）。
+        // spec 041 / T16+T20：关联的是渠道单的**业务单号**（CH+雪花），不是数值主键（ADR-0063）。
+        paymentPersistence.attachChannelOrder(payment.getId(), receipt.channelNo());
 
         // spec 030 / FR-115（T30）· INV-6：凭证非空 ⇒ 渠道**仅受理**、买家尚未付款 ⇒
-        // **不推进支付单、也不收敛渠道单**（两侧都停在"已受理"），不记账、不通知 order。
+        // **不推进支付单**（停在 PROCESSING），不记账、不通知 order。
         // 钱还没到却走成功收敛路径＝把「已受理」当成「已收款」，是资金事故。
-        if (result.hasCredential()) {
+        // （渠道单侧同样不收敛——那是网关模板方法内部的判断。）
+        if (receipt.hasCredential()) {
             // 只记凭证种类，绝不打印 payload（INV-2：凭证 MUST NOT 进明文日志）
             LOGGER.info("channel accepted with credential, payment stays PROCESSING paymentNo={} kind={}",
-                    payment.getPaymentNo(), result.credential().kind());
+                    payment.getPaymentNo(), receipt.credential().kind());
             metrics.counter("payment.awaiting_buyer", 1.0, "module", MODULE);
-            return new PayResult(payment, channelCode, result.credential().payload());
+            return new PayResult(payment, channelCode, receipt.credential().payload());
         }
 
-        // 步骤 4a：渠道单先在**渠道侧**收敛（渠道事实先成形），再推进支付单——
-        // 顺序不可颠倒：payment 的终态要反映一条已经成形的渠道事实，不是一条还在猜的。
-        // 寻址键是渠道单业务单号（spec 041 / T16+T20），不是数值主键。
-        channelOrderService.converge(channelNo, result, outcome.retries());
-
-        // 步骤 4b：渠道结果应用到支付单并落库（payment 侧独立短事务）
-        PaymentPersistence.AppliedPayment applied = paymentPersistence.applyAndPersist(payment.getId(), result);
+        // 4b：渠道回执应用到支付单并落库（payment 侧独立短事务）
+        PaymentPersistence.AppliedPayment applied =
+                paymentPersistence.applyAndPersist(payment.getId(), receipt.status(), receipt.reason());
         if (applied.changed()) {
-            recordTransition(applied.payment(), applied.fromStatus(), result);
+            recordTransition(applied.payment(), applied.fromStatus(), receipt.status());
         }
-        if (applied.changed() && result.status() == ChannelResult.Status.SUCCESS) {
+        if (applied.changed() && receipt.status() == ChannelPayStatus.SUCCESS) {
             notifyOrderSucceeded(applied.payment());
             postLedgerCapture(applied.payment(), channelCode);
         }
@@ -271,7 +227,7 @@ public class PaymentApplicationService {
     }
 
     /**
-     * 步骤 4a：支付成功 → 通知 order（Feature 016 / ADR-0054）。
+     * 步骤 4b：支付成功 → 通知 order（Feature 016 / ADR-0054）。
      *
      * <p>同步 charge 路径不再直调履约——通知统一由 orderGateway 异步于本请求之外完成
      * （见 {@code PaymentResultProcessor}）；此处仅编排自身支付指令。</p>
@@ -308,25 +264,25 @@ public class PaymentApplicationService {
     }
 
     /**
-     * 本次生效的渠道码：幂等重复时以库内已记录的 attempt 渠道为准（首次那笔的真实渠道）。
+     * 本次生效的渠道码：幂等重复时以<b>库内已记录</b>的渠道为准（首次那笔的真实渠道）。
      *
      * <p>回带权威渠道码的原因（Feature 028 / FR-027）：渠道身份记在
      * {@code channel_orders.channel_code}（{@code payments} 表无该列），调用方若回显
      * 自己请求里的 {@code channelCode}，在「不指定渠道、由 Router 选路」的场景下会得到
      * {@code null}——收银台与排障都会拿到错误信息。</p>
+     *
+     * <p><b>spec 041 / T16</b>：查询经门面 {@link ChannelGateway#recordedChannelCode}，
+     * 本类不再持有渠道单仓储（那会让 Payment 直接读 ChannelOrder，违反 INV-003）。</p>
      */
     private String channelCodeOf(Payment payment, String routedChannelCode) {
-        return channelOrderService.findChannelOrder(payment.getPaymentNo())
-                .map(ChannelOrder::getChannelCode)
-                .filter(code -> code != null && !code.isBlank())
-                .orElse(routedChannelCode);
+        return channelGateway.recordedChannelCode(payment.getPaymentNo()).orElse(routedChannelCode);
     }
 
     /**
      * 支付结果（spec 041）：支付单 + **权威渠道码** + **可选付款链接**。
      *
      * <p>{@code channelCode} 是权威渠道口径——显式指定时即该值，自动选路时为 Router 决策结果，
-     * 幂等重复时取首次落库的 attempt 渠道。调用方（HTTP 响应 / 收银台）一律用它，
+     * 幂等重复时取首次落库的渠道。调用方（HTTP 响应 / 收银台）一律用它，
      * 不得回显请求里的原始 {@code channelCode}。</p>
      *
      * <p>{@code payUrl} 非空即「渠道已受理、买家尚未付款」（INV-6）：
@@ -395,13 +351,13 @@ public class PaymentApplicationService {
     }
 
     /** 支付真正迁移到终态/未知后记录业务指标与资金审计（fire-and-forget，不改变控制流）。 */
-    private void recordTransition(Payment payment, PaymentStatus fromStatus, ChannelResult result) {
-        String action = switch (result.status()) {
+    private void recordTransition(Payment payment, PaymentStatus fromStatus, ChannelPayStatus status) {
+        String action = switch (status) {
             case SUCCESS -> "payment.succeeded";
             case FAILURE -> "payment.failed";
             case UNKNOWN -> "payment.unknown";
         };
-        PaymentStatus toStatus = PaymentResultApplier.terminalStatusOf(result);
+        PaymentStatus toStatus = PaymentResultApplier.terminalStatusOf(status);
         metrics.counter(action, 1.0, "module", MODULE);
         auditLogger.audit(action, payment.getIdempotencyKey(), payment.getAmountMinor(),
                 payment.getCurrencyCode(), fromStatus.name(), toStatus.name(), "payment",

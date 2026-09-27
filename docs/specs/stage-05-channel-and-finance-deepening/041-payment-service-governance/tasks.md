@@ -310,7 +310,7 @@
   - **验证**：`./mvnw -B clean test` = **18/18 模块 BUILD SUCCESS**，全量 **1172** 用例 / 0F / 0E
     （= T14 后基线 1169 + 新增 3）。`payment-service` **542**（539 + 3）。
     日志中 `NoSuchBeanDefinition` / `ConflictingBeanDefinition` **零命中**（MapperScan 搬迁正确）。
-- [ ] T16 `payment/application/`：实现创建支付，仅经 ChannelGateway 调渠道并应用结果。依赖：T06/T14/T15。追溯：FR-002，INV-003/004/005/006。
+- [x] T16 `payment/application/`：实现创建支付，仅经 ChannelGateway 调渠道并应用结果。依赖：T06/T14/T15。追溯：FR-002，INV-003/004/005/006。
   - **提交① 已完成（`c371a46`）**：支付单改持**业务单号** `channel_no`（原 `current_attempt_id` 数值主键）——
     `Payment.currentChannelNo(String)` + `Payment.start(String channelNo)`；`PaymentEntity` 加
     `@TableField("channel_no")`（字段名 `currentChannelNo` 会被 MyBatis-Plus 推导成 `current_channel_no`，
@@ -319,13 +319,41 @@
     `requireByChannelNo(String)`；4 处调用点（`PaymentApplicationService` / `PaymentResultProcessor:153` /
     `TimeoutScanner` / `PaymentFactsService`）改按 `currentChannelNo` + `findByChannelNo` 取渠道单。
     schema 部分与 T20 合并落地（见 T20 记录）。
-  - **提交② 待做**：`ChannelGateway` 三方法改说 common-dto 的 6 个现成契约
-    （`ChannelPayCommand` / `ChannelRefundCommand` / `ChannelQueryCommand` →
-    `ChannelPayReceipt` / `ChannelRefundReceipt` / `ChannelQuerySnapshot`），开单/收敛下沉为网关模板方法，
-    回执回带 `channelNo`；清理 payment 侧对 channel 内部件（`ChargeRequest` / `RefundRequest` /
-    `QueryStatusRequest` / `ChannelResult`）的依赖。
-    ⚠️ `ChannelPayReceipt` 加 `channelNo` 分量会**触碰 common-dto 共享契约**——
-    动手前必须先核对 `ChannelContractTest` 哪些断言会变；若断言必须改则停下报告（项目红线）。
+  - **提交② 已完成（分支 `feat/041-t16-gateway-contracts`；负责人裁决 A：网关铸造 + 回执回带）**：
+    - **共享契约（common-dto）**：`ChannelPayCommand` **去掉** `channelNo` 首分量、末位加 `orderNo`
+      ——入向不给渠道单号：单号的形态与生成规则是渠道域内部知识，也是历史上 C-12 / S21
+      「把平台单号当渠道单号传」的成因。`ChannelPayReceipt` **加** `channelNo` 为第 2 分量并
+      **强制必填**（compact 构造器校验），铸造出的单号由网关**回带**给调用方。
+      `ChannelContractTest` **9 条断言零改动**（实测通过：它只钉包名/是 record/首分量/出向无 `Long`）。
+    - **渠道域**：新建 `ChargeRetryPolicy`（端口）+ `ChargeRetryProperties`
+      （`@ConfigurationProperties("payment.reliability")`，**沿用同前缀**以保住
+      `PAYMENT_RELIABILITY_RETRY_*` 环境变量名；与 `ReliabilityConfig` 键集不相交，可共存）。
+      `ReliabilityConfig` 移除 `retryMaxAttempts` / `retryBackoff`。
+      `ChannelGateway.pay(ChannelPayCommand) → ChannelPayReceipt`；新增 `recordedChannelCode(paymentNo)`
+      （Payment 只**读回带**一个渠道码，不再持渠道单仓储）。`DefaultChannelGateway` 扣款**模板方法**：
+      幂等开/复用渠道单 → 派发裁决 → **内联重试** → **收敛一次** → 回执；唯一翻译点
+      `toChargeRequest` / `toReceipt`（契约与内部件各自演进互不牵制）。新增 6 参显式构造（带 `BusinessMetrics`）。
+    - **重试环为何必须下沉（本 Task 的核心论据）**：可重试性只看**通信响应码**，而回执刻意不携带
+      任何响应码，且 `UNKNOWN` **同时**覆盖「通信失败（该重试）」与「通信成功但业务无结论
+      （不该重试）」两种**相反**语义 ⇒ 只有能看见响应码的渠道域判得了「要不要重放」。
+      收敛因此只发生**一次**（携带真实重试轮次），符合 ADR-0013「重试不落库，最终一次性写入」。
+    - **支付域**：删除 `PaymentRetryService`；`PaymentApplicationService` 不再持 `retryService` /
+      `channelOrderService`，`pay` 流水线只经 `ChannelGateway` 说 common-dto 契约。
+      `PaymentResultApplier` / `PaymentPersistence` 新增 `ChannelPayStatus` 重载；旧 `ChannelResult`
+      重载**保留给回调路径**（待 T17「统一支付/退款结果」收口）——两条路径的终态语义完全一致，
+      不存在双轨行为，javadoc 已写明。
+    - **务实折中（登记在案）**：本次只迁移 `pay` 一条链；`refund` / `query` 的跨域契约口径
+      （`ChannelRefundCommand/Receipt`、`ChannelQueryCommand/Snapshot`）留到 **T18**——
+      它们当前的 4 个调用点都在渠道域内部（`PaymentChannel` 桥接），迁移零功能收益、改造半径大。
+    - **测试适配（6 个文件，断言语义逐条保留）**：`PaymentRetryTest` 的观察点从 `RetryOutcome`
+      换成「网关回执 + `channel_orders.retry_count` / `error_type`」（`converge` 会落这两个字段，
+      故 `errorType` 断言不必丢）；`ReliabilityMetricsTest` 用**独立**渠道单仓储避免与反向路径夹具互扰；
+      `PaymentTestStack.fastRetryConfig()` → `fastRetryPolicy()`；`ChannelGatewayTest` 的 `PAYMENT_SIDE`
+      清单**减一项**（`PaymentRetryService` 已删，无法再被反射检查）。
+      `InMemoryChannelOrderRepository` 同时实现 `ChannelOrderRepository` 与 `ChannelOrderService`
+      ⇒ 测试栈可直接把它当网关的渠道单服务用（无需适配器）。
+    - **验证**：`payment-service` **542 / 0F / 0E**；全仓 `./mvnw -B clean test` =
+      **18/18 模块 BUILD SUCCESS / 1172 用例 / 0F / 0E / 0 skipped**（= T15 后基线，零回归）。
 - [ ] T17 `payment/application/`：实现 PaymentResultPort，统一支付/退款结果、终态吸收、账本、订单和消息通知。依赖：T06/T16。追溯：FR-006，INV-002/004/006。
 - [ ] T18 `payment/application/`、`payment/infra/`：迁移退款、UNKNOWN 查询/重试、限额、挂账重放、MQ、Feign 和配置；所有渠道调用经 ChannelGateway。依赖：T16/T17。追溯：FR-003/012，INV-005/006/007。
 - [ ] T19 `payment/api/`：重建支付、退款、查询、显式 resolve 和事实端点；每 Controller 调单一 facade。依赖：T16/T18。追溯：FR-009/011，INV-010。

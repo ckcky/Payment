@@ -11,9 +11,12 @@ import com.payment.payment.application.PaymentPersistence;
 import com.payment.payment.application.PaymentCallbackService;
 import com.payment.payment.application.PaymentResultProcessor;
 import com.payment.payment.application.PaymentUnknownResolutionService;
+import com.payment.channel.application.ChargeRetryPolicy;
+import com.payment.channel.application.DefaultChannelGateway;
 import com.payment.channel.application.PaymentChannel;
-import com.payment.payment.application.reliability.PaymentRetryService;
-import com.payment.payment.application.reliability.ReliabilityConfig;
+import com.payment.channel.application.SingleChannelRegistry;
+import com.payment.channel.application.port.ChannelGateway;
+import com.payment.channel.infra.config.ChargeRetryProperties;
 import com.payment.channel.infra.persistence.InMemoryChannelOrderRepository;
 import com.payment.payment.infra.InMemoryPaymentRepository;
 import java.time.Duration;
@@ -38,11 +41,17 @@ public final class PaymentTestStack {
             new PaymentCallbackService(processor, payments, new NoopBusinessMetrics(),
                     new StructuredAuditLogger());
 
-    /** 退避压到 1ms 的可靠性配置：重试已改为请求内联，避免测试真实等待（ADR-0013）。 */
-    public static ReliabilityConfig fastRetryConfig() {
-        ReliabilityConfig config = new ReliabilityConfig();
-        config.setRetryBackoff(List.of(Duration.ofMillis(1), Duration.ofMillis(1), Duration.ofMillis(1)));
-        return config;
+    /**
+     * 退避压到 1ms 的渠道扣款重试策略（spec 041 / T16）。
+     *
+     * <p>重试环已随「外部调用 → 收敛」下沉进渠道网关的模板方法（{@code DefaultChannelGateway#pay}），
+     * 在<b>本次请求线程内</b>同步退避、<b>不落库</b>（ADR-0013）；退避压到 1ms 只是为了让测试
+     * 不真实等待。</p>
+     */
+    public static ChargeRetryPolicy fastRetryPolicy() {
+        ChargeRetryProperties policy = new ChargeRetryProperties();
+        policy.setRetryBackoff(List.of(Duration.ofMillis(1), Duration.ofMillis(1), Duration.ofMillis(1)));
+        return policy;
     }
 
     public PaymentApplicationService appService(PaymentChannel channel) {
@@ -53,18 +62,24 @@ public final class PaymentTestStack {
      * 带账本网关的构造（spec 030 / B1 T10）：{@code ledgerGateway} 为 {@code null} 时回落
      * 「不接账本」的兼容构造（既有测试零改动）；非空时走账本兼容构造，使**同步成功路径**
      * 的记账调用可被记录，从而与**回调收敛路径**断言出同一个 postingKey（FR-221）。
+     *
+     * <p><b>spec 041 / T16</b>：渠道网关按「单通道注册表 + 渠道单服务 + 快速重试策略」显式装配。
+     * 渠道单的开立与收敛（含重试轮次落库）由网关模板方法负责，payment 侧只说 common-dto 契约
+     * ——原先注入的 {@code PaymentRetryService} 已随重试下沉而删除。</p>
      */
     public PaymentApplicationService appService(PaymentChannel channel, LedgerPostingGateway ledgerGateway) {
         PaymentPersistence persistence = new PaymentPersistence(payments);
-        PaymentRetryService retryService = new PaymentRetryService(channel, fastRetryConfig(),
-                new NoopBusinessMetrics());
+        // InMemoryChannelOrderRepository 同时实现 ChannelOrderRepository 与 ChannelOrderService，
+        // 故可直接充当网关的渠道单服务（测试栈里两件是同一实例，与生产装配口径一致）。
+        ChannelGateway gateway = new DefaultChannelGateway(
+                new SingleChannelRegistry(channel), null, null, attempts, fastRetryPolicy());
         // Feature 016（ADR-0054）：payment 不再持有履约网关；order 回写直接走记录式 fake
         if (ledgerGateway == null) {
-            return new PaymentApplicationService(payments, persistence, retryService, order,
-                    new NoopBusinessMetrics(), new StructuredAuditLogger(), attempts);
+            return new PaymentApplicationService(payments, persistence, order,
+                    new NoopBusinessMetrics(), new StructuredAuditLogger(), gateway);
         }
-        return new PaymentApplicationService(payments, persistence, retryService, order,
-                ledgerGateway, new NoopBusinessMetrics(), new StructuredAuditLogger(), channel, attempts);
+        return new PaymentApplicationService(payments, persistence, order, ledgerGateway,
+                new NoopBusinessMetrics(), new StructuredAuditLogger(), gateway, null);
     }
 
     public CreatePaymentCommand command(String idempotencyKey) {

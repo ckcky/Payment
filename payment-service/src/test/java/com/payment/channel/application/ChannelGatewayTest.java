@@ -4,11 +4,13 @@ import com.payment.channel.application.port.ChannelGateway;
 
 import com.payment.channel.application.spi.ChannelPlugin;
 import com.payment.common.core.error.BizException;
+import com.payment.common.dto.channel.ChannelPayCommand;
+import com.payment.common.dto.channel.ChannelPayReceipt;
+import com.payment.common.dto.channel.ChannelPayStatus;
 import com.payment.common.dto.channel.PaymentScene;
 import com.payment.payment.application.PaymentApplicationService;
 import com.payment.payment.application.PaymentRefundService;
 import com.payment.payment.application.reliability.ChannelQueryService;
-import com.payment.payment.application.reliability.PaymentRetryService;
 import com.payment.payment.application.refund.RefundUnknownQueryScheduler;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -52,8 +54,10 @@ class ChannelGatewayTest {
             PaymentApplicationService.class,
             PaymentRefundService.class,
             ChannelQueryService.class,
-            PaymentRetryService.class,
             RefundUnknownQueryScheduler.class);
+    // spec 041 / T16：原先的 PaymentRetryService 已随「重试环下沉进网关模板方法」而删除
+    // （它的职责——内联重试 + 收敛——现在是 DefaultChannelGateway#pay 的一部分），
+    // 故本清单相应减一项：清单只列**当前存在**的 Payment 侧类，删掉的类无法再被反射检查。
 
     /** 网关域的 HTTP 入口：合法持有注册表，但必须归属网关域（防「挪包变绿」）。 */
     private static final List<Class<?>> GATEWAY_API_ENTRY_POINTS = List.of(
@@ -64,17 +68,23 @@ class ChannelGatewayTest {
     // ---------- 行为等价 ----------
 
     @Test
-    @DisplayName("pay：按 channelCode 解析后扣款，返回渠道结果")
+    @DisplayName("pay：按 channelCode 解析后扣款，回执回带网关业务单号")
     void payDelegatesToResolvedChannel() {
         StubChannel channel = new StubChannel(CODE);
         ChannelGateway gateway = new DefaultChannelGateway(new SingleChannelRegistry(channel));
 
-        ChargeRequest request = new ChargeRequest("PM1", 100L, "CNY", CODE);
-        ChannelResult result = gateway.pay(CODE, request);
+        ChannelPayReceipt receipt = gateway.pay(ChannelPayCommand.of("PM1", 100L, "CNY", CODE));
 
-        assertThat(result.status()).isEqualTo(ChannelResult.Status.SUCCESS);
+        assertThat(receipt.status()).isEqualTo(ChannelPayStatus.SUCCESS);
+        assertThat(receipt.channelNo())
+                .as("回执 MUST 回带渠道网关业务单号（CH+雪花，spec 041 / FR-001）")
+                .startsWith("CH");
+        assertThat(receipt.channelTransactionId()).isEqualTo("ch-ref-1");
         assertThat(channel.chargeCalls).isEqualTo(1);
-        assertThat(channel.lastRequest).isSameAs(request);
+        // 门面把 common-dto 契约翻译成渠道域内部件后交给插件（唯一翻译点 toChargeRequest）
+        assertThat(channel.lastRequest.paymentNo()).isEqualTo("PM1");
+        assertThat(channel.lastRequest.channelCode()).isEqualTo(CODE);
+        assertThat(channel.lastRequest.amountMinor()).isEqualTo(100L);
     }
 
     @Test
@@ -109,7 +119,7 @@ class ChannelGatewayTest {
         ChannelGateway gateway =
                 new DefaultChannelGateway(new SingleChannelRegistry(new StubChannel(CODE)));
 
-        assertThatThrownBy(() -> gateway.pay("UNKNOWN", new ChargeRequest("PM1", 100L, "CNY", "UNKNOWN")))
+        assertThatThrownBy(() -> gateway.pay(ChannelPayCommand.of("PM1", 100L, "CNY", "UNKNOWN")))
                 .isInstanceOf(BizException.class)
                 .hasMessageContaining("UNKNOWN");
     }

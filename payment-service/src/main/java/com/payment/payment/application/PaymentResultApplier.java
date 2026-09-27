@@ -1,5 +1,6 @@
 package com.payment.payment.application;
 
+import com.payment.common.dto.channel.ChannelPayStatus;
 import com.payment.common.dto.rpc.PaymentSucceededRequest;
 import com.payment.channel.application.ChannelResult;
 import com.payment.payment.domain.Payment;
@@ -36,6 +37,22 @@ final class PaymentResultApplier {
         };
     }
 
+    /**
+     * 跨域口径（spec 041 / T16）：扣款回执只给三档结论（{@code ChannelPayStatus}），
+     * 与 {@link ChannelResult.Status} 同名同序，故映射逐字等价。
+     *
+     * <p>保留上面那个 {@code ChannelResult} 重载是因为<b>回调路径</b>
+     * （{@code PaymentResultProcessor}）尚未迁到跨域口径——那是 spec 041 / T17
+     * 「统一支付/退款结果」的范围；两条路径的终态语义完全一致，不存在双轨行为。</p>
+     */
+    static boolean applyPayment(Payment payment, ChannelPayStatus status, String reason) {
+        return switch (status) {
+            case SUCCESS -> payment.succeed();
+            case FAILURE -> payment.fail(reason);
+            case UNKNOWN -> payment.markUnknown(reason);
+        };
+    }
+
     static PaymentSucceededRequest toSucceededRequest(Payment payment) {
         return toSucceededRequest(payment, false);
     }
@@ -54,6 +71,15 @@ final class PaymentResultApplier {
     /** 渠道结果 → 支付终态（调用方据此记录审计与指标）。 */
     static PaymentStatus terminalStatusOf(ChannelResult result) {
         return switch (result.status()) {
+            case SUCCESS -> PaymentStatus.SUCCEEDED;
+            case FAILURE -> PaymentStatus.FAILED;
+            case UNKNOWN -> PaymentStatus.UNKNOWN;
+        };
+    }
+
+    /** 跨域扣款回执 → 支付终态（spec 041 / T16；语义同上面那个重载）。 */
+    static PaymentStatus terminalStatusOf(ChannelPayStatus status) {
+        return switch (status) {
             case SUCCESS -> PaymentStatus.SUCCEEDED;
             case FAILURE -> PaymentStatus.FAILED;
             case UNKNOWN -> PaymentStatus.UNKNOWN;
