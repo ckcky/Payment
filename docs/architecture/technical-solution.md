@@ -122,7 +122,7 @@ graph TB
     Order["Order<br/>order-service"]
     Transaction["Transaction<br/>order-service"]
     Payment["Payment<br/>payment-service"]
-    PaymentAttempt["PaymentAttempt<br/>payment-service"]
+    ChannelOrder["ChannelOrder<br/>payment-service"]
     Channel["Payment Channel<br/>payment-service"]
     Refund["Refund<br/>payment-service"]
     Fulfillment["Fulfillment<br/>fulfillment-service"]
@@ -133,7 +133,7 @@ graph TB
     Product ---|业务单号引用| Order
     Order ---|同服务 1:1| Transaction
     Transaction ---|业务单号引用 1:N| Payment
-    Payment ---|同服务 1+N| PaymentAttempt
+    Payment ---|同服务 1+N| ChannelOrder
     Payment ---|同服务 端口依赖| Channel
     Payment ---|同服务 退款域| Refund
     Order ---|支付成功驱动| Fulfillment
@@ -154,7 +154,7 @@ graph TB
 | Order | Order、Order Item、Price Snapshot | order-service |
 | Transaction | Transaction、Transaction Relation | order-service |
 | Payment（**payment 支付层**） | Payment、Payment Result、幂等键 | payment-service |
-| Payment Attempt（**channelAttempt 渠道层**） | PaymentAttempt、Channel Reference、Error Type | payment-service |
+| Payment Attempt（**channelAttempt 渠道层**） | ChannelOrder、Channel Reference、Error Type | payment-service |
 | Payment Channel（**channelAttempt 渠道层**） | Channel / Adapter 实现族（接口 + 模块，不单独部署） | payment-service |
 | Refund | Refund、Refund Item、Refund Decision | payment-service（退款域，见 [§8](systems/payment-service.md)） |
 | Fulfillment | Fulfillment（按 `order_item_no` 明细粒度） | fulfillment-service |
@@ -165,7 +165,7 @@ graph TB
 
 > 各领域「负责 / 不负责」见 [§4.1](#41-领域职责)；**基数关系、状态机与金额铁律**见 [§4.2](#42-核心基数关系与状态机)。
 
-**payment-service 内部的两层结构**（[ADR-0072](../adr/0072-two-layer-channel-architecture.md)）：payment-service 内部分 **payment 支付层**与 **channelAttempt 渠道层**，各有自己的聚合、表与写入口——`payments` 表只由 payment 层写（支付单生命周期 + 支付指令编排：选路 → 调渠道 → 记账 → 扇出 order）；`payment_attempts` 表只由渠道层写（渠道交互生命周期 + 渠道实现族 Alipay / Wechat / Douyin / Mock）。payment 层经 `PaymentChannel` 端口调用渠道层，**不关心渠道如何实现**（`Payment ≠ Channel`）。两层**共享同一本地事务**——分层是**职责切分**，不是分布式拆分、不是拆数据源。
+**payment-service 内部的两层结构**（[ADR-0072](../adr/0072-two-layer-channel-architecture.md)）：payment-service 内部分 **payment 支付层**与 **channelAttempt 渠道层**，各有自己的聚合、表与写入口——`payments` 表只由 payment 层写（支付单生命周期 + 支付指令编排：选路 → 调渠道 → 记账 → 扇出 order）；`channel_orders` 表只由渠道层写（渠道交互生命周期 + 渠道实现族 Alipay / Wechat / Douyin / Mock）。payment 层经 `PaymentChannel` 端口调用渠道层，**不关心渠道如何实现**（`Payment ≠ Channel`）。两层**共享同一本地事务**——分层是**职责切分**，不是分布式拆分、不是拆数据源。
 
 #### 3.1.2 依赖方向与数据所有权
 
@@ -213,7 +213,7 @@ graph TB
 | reconciliation-service | Reconciliation | 异步对账（状态机全链路；032 起渠道账单为导入对象——SHA-256 指纹幂等 + typed 三级匹配 + 差异台账拆表 + 渠道资金事实入账 CHANNEL_SETTLEMENT/CHANNEL_FEE） | 已实现（ADR-0019/0020/0021 + 032/ADR-0080） |
 | settlement-service | Settlement | 结算批次、调整项、已确认事实闸门、收敛/关闭与结算侧记账（不真实出款） | 已实现（ADR-0022/0023 缺口补齐） |
 
-> Channel 不单独成服务：以「接口 + 模块」内聚在 payment-service（`channelgateway/application` 接口 + `channelgateway/infra` 实现），落实 Payment ≠ Channel。
+> Channel 不单独成服务：以「接口 + 模块」内聚在 payment-service（`channel/application` 接口 + `channel/infra` 实现），落实 Payment ≠ Channel。
 
 > **状态列口径**：上表基于本文 2026-08-26 基线。`ledger-service` 已按 `004-ledger` 前置实现并接入 payment 侧记账；refund / reconciliation / settlement 的进展以 [roadmap.md](roadmap.md) Current Status 与 `docs/specs/005~007` 为准，本文相关表述待下次基线刷新时统一修订。
 
@@ -245,7 +245,7 @@ graph TB
 | 可观测 | Micrometer + Micrometer Tracing | 指标与链路追踪（**[目标] 未落地**：当前 0 依赖，实际为 `TraceIdFilter` + MDC，见宪法 §Obs.3） |
 | 测试 | JUnit 5 + Mockito + AssertJ；Testcontainers | 集成测试用容器（**[目标] 未落地**：实际全 H2 MySQL 兼容模式，见 backlog。⚠️ spec 030 / T131：B1/B7 **并发**用例在 H2 上**可能假绿**，需 Testcontainers-MySQL 真库） |
 | 代码质量 | Checkstyle + Spotless | CI 强制（**[目标] 未落地**：根 pom 与 CI 均无插件） |
-| 第三方 SDK | 支付宝 `alipay-sdk-java`（沙箱渠道） | spec 030 / [ADR-0076](../adr/0076-traffic-dyeing-and-alipay-sandbox.md)：**端口收口**——只允许 `channelgateway/infra/alipay/AlipaySdkGateway` 一个类 import SDK 的 **Java 包 `com.alipay.api`**（⚠️ Maven 坐标是 `com.alipay.sdk:alipay-sdk-java`，门禁匹配的是包名，写错会空转；ArchUnit 构建期强制 + 阳性对照，INV-7）；SDK 供应链风险已显式接受 |
+| 第三方 SDK | 支付宝 `alipay-sdk-java`（沙箱渠道） | spec 030 / [ADR-0076](../adr/0076-traffic-dyeing-and-alipay-sandbox.md)：**端口收口**——只允许 `channel/infra/alipay/AlipaySdkGateway` 一个类 import SDK 的 **Java 包 `com.alipay.api`**（⚠️ Maven 坐标是 `com.alipay.sdk:alipay-sdk-java`，门禁匹配的是包名，写错会空转；ArchUnit 构建期强制 + 阳性对照，INV-7）；SDK 供应链风险已显式接受 |
 
 ### 3.6 项目目录结构（Maven 多模块单仓库）
 
@@ -274,7 +274,7 @@ PaymentArch/
 ├── merchant-service/            # 商户
 ├── catalog-service/             # 商品 / SKU（含 SKU 缓存 + Redis）
 ├── order-service/               # 订单 / 交易（幂等键 + 超时库存释放）
-├── payment-service/             # 支付编排 + 渠道网关 + 退款（com.payment.payment / com.payment.channelgateway，8084）
+├── payment-service/             # 支付编排 + 渠道网关 + 退款（com.payment.payment / com.payment.channel，8084）
 ├── fulfillment-service/         # 履约
 ├── entitlement-service/         # 权益
 ├── reconciliation-service/      # 对账 + 会计审计中心
@@ -304,7 +304,7 @@ PaymentArch/
 **关键约定**：
 
 1. **包名**：统一 `com.payment.<service>.<layer>`，禁止在 `com.payment.common` 之外随意新建顶层包。
-2. **渠道适配**：`channelgateway/application`（接口）与 `channelgateway/infra`（实现）分离，落实 Payment ≠ Channel。
+2. **渠道适配**：`channel/application`（接口）与 `channel/infra`（实现）分离，落实 Payment ≠ Channel。
 3. **common 模块**：只放**跨服务共享**的稳定契约（DTO、事件、结果码），不放业务逻辑。
 4. **不建空模块**：一个服务只在对应阶段启动时才创建，避免空壳目录。
 5. **文档分层（Diátaxis）**：架构 / ADR / 指南 / 运维 / Spec 分目录；权威决策以 [docs/adr/README.md](../adr/README.md) 跳转表与 [traceability.md](../adr/traceability.md) 为准。
@@ -336,20 +336,20 @@ PaymentArch/
 **MVP 基数关系**：
 
 ```text
-Order (1) ───── (1) Transaction (1) ───── (N) Payment ───── (1+N) PaymentAttempt
+Order (1) ───── (1) Transaction (1) ───── (N) Payment ───── (1+N) ChannelOrder
    │                                                                  │
    └─ Order Items / Price Snapshots        PAYMENT 1 + REFUND N；每次尝试 ≤ 1 个渠道引用
 ```
 
 > **基数修订**：`Transaction : Payment = 1:N`（ADR-0064：一交易多支付单，用户每选一个支付方式即新建一张支付单，`payments.attempt_seq` 区分）；
-> `Payment : PaymentAttempt = 1:1（支付尝试）+ 1:N（退款尝试）`——`payment_attempts` 以 `attempt_type` 区分 `PAYMENT` / `REFUND`
+> `Payment : ChannelOrder = 1:1（支付尝试）+ 1:N（退款尝试）`——`channel_orders` 以 `attempt_type` 区分 `PAYMENT` / `REFUND`
 > （Feature 016 / FR-017），同一 `payment_no` 可有 **1 条 PAYMENT 尝试 + N 条 REFUND 尝试**，故整体记为 **`1+N`**
-> （图式中 `Payment ── (1+N) PaymentAttempt` 即此意）。渠道重试在同一 attempt 行内 `retry_count` 递增、**不新建行**（ADR-0054）。
+> （图式中 `Payment ── (1+N) ChannelOrder` 即此意）。渠道重试在同一 attempt 行内 `retry_count` 递增、**不新建行**（ADR-0054）。
 >
 > **口径一致性**：本表述与 [systems/payment-service.md §4.2](systems/payment-service.md#42-表结构与索引策略) 的
-> `payment_attempts` 说明同源——**`attempt_type` 是两类尝试的唯一区分维度**；任一侧修改基数口径时另一侧 **MUST** 同步。
+> `channel_orders` 说明同源——**`attempt_type` 是两类尝试的唯一区分维度**；任一侧修改基数口径时另一侧 **MUST** 同步。
 >
-> ⚠️ **ADR-0054 原文的「`payment_no : payment_attempts = 1:1`」已过时**：该约定写于退款尝试复用本表（Feature 016）之前，只覆盖支付尝试。引用时须按本行的修订口径理解。
+> ⚠️ **ADR-0054 原文的「`payment_no : channel_orders = 1:1`」已过时**：该约定写于退款尝试复用本表（Feature 016）之前，只覆盖支付尝试。引用时须按本行的修订口径理解。
 
 **核心状态机**（领域自持，集中状态转换函数，禁止散落 set）：
 
@@ -358,7 +358,7 @@ Order (1) ───── (1) Transaction (1) ───── (N) Payment ──
 | Order | 待确认 → 待支付 → 已支付 → 履约中 → 已完成；取消/关闭仅当业务允许 |
 | Transaction | 待处理 → 处理中 → 成功/失败/取消/未知 |
 | Payment | 待支付 → 处理中 → 成功/失败/未知 → 已关闭 |
-| PaymentAttempt | 待处理 → 已受理 → 成功/失败/未知 |
+| ChannelOrder | 待处理 → 已受理 → 成功/失败/未知 |
 | Fulfillment | 待履约 → 履约中 → 已交付/部分交付/失败/取消 |
 | Entitlement | 待授予 → 可用 → 部分使用/已用尽 → 已过期/已撤销/失败 |
 | Refund | 申请中 → 处理中 → 成功/部分成功/失败/未知/拒绝/关闭（**部分成功本期不开放**，见 §2.4 #6） |
@@ -426,7 +426,7 @@ sequenceDiagram
 
 #### 4.3.2 支付回调与 UNKNOWN 收敛
 
-渠道通知**可能重复、乱序、延迟**到达。payment-service 依据「渠道交易引用 + 支付尝试」幂等吸收重复通知，不回退已确认的合法状态；终态成功不被后到的失败回调覆盖。回调只更新 Payment/PaymentAttempt；payment 完成自身支付指令编排（含记账，保留在 payment 内）后，**业务侧仅通过同步 RPC 通知 order-service**，由 order 编排下游（回写订单/交易状态、履约触发），不直接改写其他领域内部数据。
+渠道通知**可能重复、乱序、延迟**到达。payment-service 依据「渠道交易引用 + 支付尝试」幂等吸收重复通知，不回退已确认的合法状态；终态成功不被后到的失败回调覆盖。回调只更新 Payment/ChannelOrder；payment 完成自身支付指令编排（含记账，保留在 payment 内）后，**业务侧仅通过同步 RPC 通知 order-service**，由 order 编排下游（回写订单/交易状态、履约触发），不直接改写其他领域内部数据。
 
 渠道超时/断连/响应不完整时，Payment/Refund **进入 UNKNOWN**（不是失败别名）。收敛路径：主动查询接口、后续回调、对账、人工处理；在未收敛前**不得重复执行不可确认的资金动作**。
 
@@ -449,7 +449,7 @@ sequenceDiagram
     autonumber
     participant T as order transaction 层
     participant RF as payment 退款域
-    participant A as payment_attempts (渠道交互记录)
+    participant A as channel_orders (渠道交互记录)
     participant Ch as Channel Adapter
     T->>RF: ① 退款请求 (transactionNo+paymentNo) → 生成 refundNo (RF+雪花, 幂等+防超退)
     RF->>A: ② 落退款渠道尝试记录 (channel_reference = 渠道退款流水号)
@@ -538,7 +538,7 @@ settlement-service → merchant/reconciliation  校验结算资格 + 生成结�
 
 **「渠道事实 / 平台事实可合法不一致」口径**（终态吸收的解释）：
 
-渠道侧事实（`payment_attempts` 记录的渠道结果、渠道交易号、渠道状态）与平台侧事实（`payments.status`）是
+渠道侧事实（`channel_orders` 记录的渠道结果、渠道交易号、渠道状态）与平台侧事实（`payments.status`）是
 **两套不同主体各自认定**的事实，**允许在一段时间内不一致**，这不是数据缺陷而是**分布式协作的固有形态**：
 
 | 场景 | 渠道事实 | 平台事实 | 是否合法 | 处置 |
@@ -629,7 +629,7 @@ payment-service 当前提供用户日/月/年支付限额能力。限额属于�
 - **染色头 `X-Dye-Tag` 不是安全边界**：它只决定**协议实现**（mock / 沙箱），**未被**用作鉴权、权限或路由判定（FR-296 / INV-3）。篡改它最坏只是让本次调用走另一条协议路径，不改变资金事实归属。
 - **notify 端点自带验签**：不依赖「不暴露公网」作为唯一保护（FR-297）——验签 + 语义校验是端点的内在能力，公网暴露不改变其安全语义。
 - **SDK 供应链风险显式接受**：`alipay-sdk-java` 传递依赖多、带已知 CVE，风险由 [ADR-0076](../adr/0076-traffic-dyeing-and-alipay-sandbox.md) 显式接受；收口手段是端口约束（INV-7，ArchUnit 强制），将来可换纯 JDK 实现（`HttpClient` + `SHA256withRSA`）而**零扩散**。
-- **凭证不落库 / 不进日志**（INV-2）：`PayCredential.payload`（签名跳转 URL / **自动提交表单 HTML** 等）MUST NOT 入库、MUST NOT 打印明文；持久化渠道标识恒为 `payment_attempts.channel_reference`。
+- **凭证不落库 / 不进日志**（INV-2）：`PayCredential.payload`（签名跳转 URL / **自动提交表单 HTML** 等）MUST NOT 入库、MUST NOT 打印明文；持久化渠道标识恒为 `channel_orders.channel_reference`。
 
 ### 5.3 可观测性（全局）
 

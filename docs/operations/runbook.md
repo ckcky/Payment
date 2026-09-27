@@ -74,7 +74,7 @@ merchant-service (8081)、catalog-service (8082)（无下游依赖，任意时�
 
 | 环境变量 | 用途 | 当前状态 |
 | --- | --- | --- |
-| `PAYMENT_ADMIN_TOKEN` | `/payments/{id}/resolve` 人工收敛端点的 `X-Admin-Token` | ✅ **生效**；未配置时端点返回 `503`（拒绝而非放行） |
+| `PAYMENT_ADMIN_TOKEN` | `/api/payments/{paymentNo}/resolve` 人工收敛端点的 `X-Admin-Token` | ✅ **生效**；未配置时端点返回 `503`（拒绝而非放行） |
 | ~~`PAYMENT_INTERNAL_TOKEN`~~ | ~~`/internal/**` 的 `X-Service-Token`~~ | ⛔ **已移除**（ADR-0024 鉴权改为空实现，配置块已删） |
 | ~~`PAYMENT_CHANNEL_SECRET`~~ | ~~渠道回调 HMAC-SHA256 验签密钥~~ | ⛔ **payment 已移除**（ADR-0025 验签改为空实现，配置块已删）；但 `deployment/start-all.sh` 仍导出该值供 `mock-channel-web` **演示签名用（demo-only，payment 不读取）** |
 | ~~`PLATFORM_INTERNAL_TOKEN`~~ | ~~全平台共享的内部服务令牌（出站附加 / 入站校验）~~ | ⛔ **已移除**（ADR-0034 出站令牌不做，拦截器与配置已删） |
@@ -190,7 +190,7 @@ export PAYMENT_CHANNEL_RETURN_URL=https://xxxx.trycloudflare.com/cashier/return
 
 ⛔ **穿透的风险（必须先读）**：穿透等于把 payment-service 暴露到公网。当前 `/internal/**` 鉴权
 （ADR-0024）与 JSON 回调验签（ADR-0025）仍为**空实现**，仅渠道回调端点
-`POST /internal/channels/{channelCode}/callback` 的**支付宝通道**自带真实 RSA2 验签
+`POST /callbacks/channels/{channelCode}` 的**支付宝通道**自带真实 RSA2 验签
 （`AlipayChannelAdapter#parseCallback`，spec 030；端点自 spec 037 / FR-015 起由支付宝专属端点
 `/internal/channels/alipay/notify` 收敛为通用端点，上面的 `NOTIFY_URL` 已同步）。因此：
 
@@ -385,15 +385,15 @@ docker exec payment-prometheus promtool check rules /tmp/alerts.yml /tmp/slo.yml
 
 | 现象 | 可能原因 | 处置 |
 | --- | --- | --- |
-| `POST /payments` 500 `DuplicateKeyException` | `MockChannelAdapter` 重启后渠道引用从 1 重新计数，撞 `payment_attempts.uk_attempts_channel_reference` | 已用运行级 UUID 前缀修复；若仍出现，清空历史 `payment_attempts` 后重启 |
-| 支付长时间 `UNKNOWN` | 渠道超时后主动查询未收敛 | 用 `POST /payments/{id}/resolve` 带 `X-Admin-Token` 人工裁定（仅接受 SUCCESS/FAILURE） |
+| `POST /api/payments` 500 `DuplicateKeyException` | `MockChannelAdapter` 重启后渠道引用从 1 重新计数，撞 `channel_orders.uk_attempts_channel_reference` | 已用运行级 UUID 前缀修复；若仍出现，清空历史 `payment_attempts` 后重启 |
+| 支付长时间 `UNKNOWN` | 渠道超时后主动查询未收敛 | 用 `POST /api/payments/{paymentNo}/resolve` 带 `X-Admin-Token` 人工裁定（仅接受 SUCCESS/FAILURE） |
 | 沙箱下单 `400 sandbox charge requires callbackUrls.notifyUrl` | 未配 `PAYMENT_CHANNEL_NOTIFY_URL`（Q5 配置单值） | 配 `payment.channel.notify-url` 为**公网可达**地址（本地需内网穿透，见 §4.4）；这是配置错误，**不会**自动降级为 mock（INV-8） |
 | 带 `X-Dye-Tag: SANDBOX` 却 `400` | `PAYMENT_ALIPAY_SANDBOX_ENABLED=false`，或三项沙箱密钥缺失 | 按 §4.3 配齐 6 项后重启；启动期强校验会**一次性列出**缺失项 |
 | `X-Dye-Tag` 拼错（如 `SANBOX`）⇒ `400` | 非法取值 | 这是**预期**的 fail fast（不静默回落 MOCK）；看 `dye_tag_rejected_total{reason=invalid}` |
 | ~~渠道回调全部 `403`~~ | ~~验签失败~~ | ⛔ **不会发生**：验签为空实现（ADR-0025），回调一律放行。若将来接入验签后出现，核对 `X-Channel-Timestamp`（毫秒）与窗口、核对密钥、看 `payment.callback_signature_rejected` 的 `reason` |
 | 回调 Controller 报 body 为空 | 过滤器消费了原始 body 却未换包装器 | 不应发生（`CachedBodyHttpServletRequest` 已处理）；若出现检查 `WebConfig` 过滤器注册 |
 | ~~内部端点 `403` / `503`~~ | ~~鉴权失败~~ | ⛔ **不会发生**：鉴权为空实现（ADR-0024），`/internal/**` 恒定放行。接入真实鉴权后按 §4「接入真实鉴权/验签时」的 4 步复核（入站与出站**必须成对启用**） |
-| **疑似伪造渠道回调把支付翻转为 SUCCESS** | 验签为空实现（ADR-0025 已知风险） | 本期**无技术拦截手段**。处置：以 `FINANCIAL_AUDIT` 日志 + 对账差异定位，人工 `POST /payments/{id}/resolve` 收敛；**根本解法是网络层**：payment-service 不得暴露公网 |
+| **疑似伪造渠道回调把支付翻转为 SUCCESS** | 验签为空实现（ADR-0025 已知风险） | 本期**无技术拦截手段**。处置：以 `FINANCIAL_AUDIT` 日志 + 对账差异定位，人工 `POST /api/payments/{paymentNo}/resolve` 收敛；**根本解法是网络层**：payment-service 不得暴露公网 |
 | **疑似越权调用 `/internal/**`** | 鉴权为空实现（ADR-0024 已知风险） | 同上：依赖安全组 / 服务网格隔离；以审计日志 + 对账差异兜底核对 |
 | 对账差异全为 `PLATFORM_ONLY` | 渠道账单是静态 fixture（`sample.csv`），真实渠道引用带 runId 前缀 | 设计内表现，非故障；如需复位用 `APP_ENV=development python deployment/demo/truncate-transactional.py`（只清事务表、保留科目预设）；要彻底重来则用 `APP_ENV=development bash deployment/demo/reset.sh`。⚠️ `APP_ENV` 是**必需**的（ADR-0084 决策 4 的 fail-closed 清库门禁）：缺失或非 `development`/`test` 一律拒绝且**零删除** |
 | `orders` 表缺 `payment_id` 导致 order 500 | 用户库是旧 schema 建的 | `ALTER TABLE orders ADD COLUMN payment_id BIGINT NULL` |

@@ -1,5 +1,7 @@
 # Stage-05 交接提示词（037 / 038 / 039）
 
+> **历史文档提示（2026-09-22 文档治理）**：本文为历史记录，保留当时的设计划分；其中的 `refund-service` **已并入 payment-service**（ADR-0064，退款域现位于 payment-service 内）。**当前系统事实**见 [docs/architecture/systems/](../../architecture/systems/) 与 [technical-solution.md](../../architecture/technical-solution.md)。
+
 > **用途**：把后续开发交给另一个 AI 执行。本文是**可直接复制粘贴**的提示词集合。
 > **生成时间**：2026-09-25　**基线**：`master` @ `ee9f1b3`　**当前分支**：`docs/038-039-specs` @ `ca1cf5e`
 > **项目根**：`C:\Users\user\Desktop\GoProj\PaymentArch`

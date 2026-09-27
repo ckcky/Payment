@@ -422,7 +422,7 @@ stateDiagram-v2
 
 **payment-service**：`GET /internal/payments/confirmed-facts`（Feign `PaymentFactsFeignClient`，[源码](../../../reconciliation-service/src/main/java/com/payment/reconciliation/infra/client/PaymentFactsFeignClient.java)）
 - 目标服务：`payment-service`（Feign name 解析，Nacos 服务发现；本地默认 `http://localhost:8084`）。
-- 映射为 `PlatformFact(type=PAYMENT)`（FeignPaymentFactsClient.java:22）；payment 侧端点 [ReconciliationFactsController](../../../payment-service/src/main/java/com/payment/payment/api/ReconciliationFactsController.java) 仅返回 `SUCCEEDED` 支付。
+- 映射为 `PlatformFact(type=PAYMENT)`（FeignPaymentFactsClient.java:22）；payment 侧端点 [FactsController](../../../payment-service/src/main/java/com/payment/payment/api/FactsController.java) 仅返回 `SUCCEEDED` 支付。
 
 **payment-service（退款域）**：`GET /internal/payments/refunds/confirmed-facts`（Feign `RefundFactsFeignClient`）
 - 目标服务：同为 `payment-service`（Feature 015 / ADR-0064 起退款域并入，原 `refund-service` 已从 Nacos 注册表退役），本地默认 `http://localhost:8084`。
