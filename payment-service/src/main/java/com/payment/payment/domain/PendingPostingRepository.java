@@ -19,6 +19,16 @@ public interface PendingPostingRepository {
     Optional<PendingPosting> findById(Long id);
 
     /**
+     * 按幂等键取台账行（spec 041 / T19 B9）。
+     *
+     * <p>人工重放端点由 {@code {id}} 正名为 {@code {idempotencyKey}}——ADR-0063 要求
+     * 跨系统标识一律业务单号，数值主键不得跨 HTTP 出现。台账的幂等键是
+     * {@code {eventType}:{sourceId}}（spec 031 原则 10），与表上的
+     * {@code UNIQUE(event_type, source_id)} 一一对应，故它<b>唯一标识一行</b>。</p>
+     */
+    Optional<PendingPosting> findByIdempotencyKey(String idempotencyKey);
+
+    /**
      * 取到期待补投的 PENDING 行（{@code status=PENDING} 且
      * {@code updated_at + backoff(max(retryCount-1,0)) <= now}}；retry_count 口径 = 已失败投递次数，
      * 登记即 1，退避索引取其减一）。{@code backoff} 由调度器传入（越界取最后一项）。

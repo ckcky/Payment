@@ -2,13 +2,13 @@ package com.payment.payment.api;
 
 import com.payment.common.core.error.BizException;
 import com.payment.common.core.error.ErrorCodes;
+import com.payment.payment.application.limit.LimitAdminService;
 import com.payment.payment.application.limit.LimitPendingRecycler;
 import com.payment.payment.application.limit.LimitQueryService;
 import com.payment.payment.application.limit.LimitReserveService;
 import com.payment.payment.application.limit.LimitSettlementService;
 import com.payment.payment.domain.LimitPeriod;
 import com.payment.payment.domain.UserPaymentLimit;
-import com.payment.payment.domain.UserPaymentLimitRepository;
 import java.time.Instant;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -32,21 +32,26 @@ import org.springframework.web.bind.annotation.RestController;
  * <p><b>写操作的性质</b>（D9）：{@code PUT} 改的是<b>限额配置</b>，不产生任何资金动作——
  * 这与 ADR-0048「禁止演示页伪造业务事实」是两回事，故演示组件对其开放同源代理，
  * 并在 ADR-0071 登记为 ADR-0048 的显式例外（例外范围<b>仅限</b> {@code /internal/limits/**}）。</p>
+ *
+ * <p><b>spec 041 / T19（FR-009 / SC-009）</b>：写入口已抽到 {@link LimitAdminService}，
+ * 本类不再持有 {@code UserPaymentLimitRepository}——Controller 只做「校验入参 → 调一个应用方法
+ * → 出 JSON」。路径与契约<b>零变化</b>（B8：ADR-0071 明确 {@code /internal/limits/**}
+ * 是 ADR-0048 的显式例外，本 Feature 只迁 Controller 落点，不改路径）。</p>
  */
 @RestController
 @RequestMapping("/internal/limits")
 public class LimitController {
 
-    private final UserPaymentLimitRepository limitRepository;
+    private final LimitAdminService adminService;
     private final LimitQueryService queryService;
     private final LimitPendingRecycler recycler;
     private final LimitSettlementService settlementService;
 
-    public LimitController(UserPaymentLimitRepository limitRepository,
+    public LimitController(LimitAdminService adminService,
                            LimitQueryService queryService,
                            LimitPendingRecycler recycler,
                            LimitSettlementService settlementService) {
-        this.limitRepository = limitRepository;
+        this.adminService = adminService;
         this.queryService = queryService;
         this.recycler = recycler;
         this.settlementService = settlementService;
@@ -97,11 +102,8 @@ public class LimitController {
         long monthly = requireNonNegative(request.monthlyLimitMinor(), "monthlyLimitMinor");
         long yearly = requireNonNegative(request.yearlyLimitMinor(), "yearlyLimitMinor");
 
-        UserPaymentLimit saved = limitRepository.upsert(new UserPaymentLimit(null, userId, currencyCode,
-                daily, monthly, yearly,
-                request.status() == null || request.status().isBlank()
-                        ? UserPaymentLimit.STATUS_ACTIVE : request.status(),
-                null));
+        UserPaymentLimit saved = adminService.setLimit(userId, currencyCode, daily, monthly, yearly,
+                request.status());
 
         Map<String, Object> body = new LinkedHashMap<>();
         body.put("userId", saved.userId());
@@ -126,7 +128,7 @@ public class LimitController {
                                       @RequestParam(name = "currencyCode", defaultValue = "CNY")
                                       String currencyCode) {
         LimitReserveService.requireUserAndCurrency(userId, currencyCode);
-        boolean removed = limitRepository.delete(userId, currencyCode);
+        boolean removed = adminService.removeLimit(userId, currencyCode);
         return Map.of("userId", userId, "currencyCode", currencyCode, "removed", removed);
     }
 

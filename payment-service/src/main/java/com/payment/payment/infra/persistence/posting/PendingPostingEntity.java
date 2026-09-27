@@ -65,6 +65,14 @@ public class PendingPostingEntity {
         return sourceId;
     }
 
+    /**
+     * spec 041 / T19 B9：人工重放改用业务键 {@code idempotencyKey} 寻址，故需要本 getter
+     * 供 MyBatis-Plus 的 lambda 条件构造器解析列名。
+     */
+    public String getIdempotencyKey() {
+        return idempotencyKey;
+    }
+
     public String getStatus() {
         return status;
     }

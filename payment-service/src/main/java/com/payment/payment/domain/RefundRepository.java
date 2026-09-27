@@ -14,7 +14,8 @@ public interface RefundRepository {
 
     /**
      * 按业务单号定位退款（ADR-0063）：跨服务/接口一律用 refundNo，数值主键不出服务边界。
-     * 对外端点（GET /internal/payments/refunds/{refundNo}、POST /internal/payments/refunds/{refundNo}/resolve）走这个入口。
+     * 对外端点（spec 041 / T19：GET /api/refunds/{refundNo}、POST /api/refunds/{refundNo}/resolve）
+     * 走这个入口。
      */
     Optional<Refund> findByRefundNo(String refundNo);
 

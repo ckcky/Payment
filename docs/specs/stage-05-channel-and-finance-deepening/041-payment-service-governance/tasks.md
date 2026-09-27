@@ -517,7 +517,95 @@
     `com.payment.payment.web..` 亦已无对应包。② `docs/adr/0073-channel-routing.md`、
     `docs/adr/0076-*.md`、`docs/architecture/diagrams/04-payment-flow.puml/.svg` 中 `RouteContext`
     旧名需改为 `ChannelRouteContext`（本次仅类名 + 包名迁移，行为零变化）。
-- [ ] T19 `payment/api/`：重建支付、退款、查询、显式 resolve 和事实端点；每 Controller 调单一 facade。依赖：T16/T18。追溯：FR-009/011，INV-010。
+- [x] T19 `payment/api/`：重建支付、退款、查询、显式 resolve 和事实端点；每 Controller 调单一 facade。依赖：T16/T18。追溯：FR-009/011，INV-010。
+  - **目标（本 Task 的真实增量）**：把 `payment/api` 收敛为「**每 Controller 只调一个 facade**」的
+    单一入口层。改造前的问题不是路径难看，而是 **Controller 直接持有 Repository/Mapper**
+    （违反 FR-009 / SC-009），以及同一业务面被 3 个 Controller 切碎（`RefundController` /
+    `PaymentRefundCommandController` / `RefundRpcController`）。本 Task 同时落地 ADR-0084 决策 3
+    的权威端点表与 migration-map 的 B1/B2/B4/B7/B8/B9 定案。
+  - **端点重建（ADR-0084 决策 3 权威表）**：
+    - `PaymentController`（`@RequestMapping("/api/payments")`）四条：
+      `POST /api/payments`（201）、`GET /api/payments/{paymentNo}`、`GET /api/payments?transactionNo=`、
+      `POST /api/payments/{paymentNo}/resolve`。查询两条走同一 facade 的两个入参口径
+      （`queryPayment(paymentNo, null)` / `queryPayment(null, transactionNo)`）。
+      **MUST NOT 建转发/别名/`@Deprecated` 兼容层** —— 旧 `POST /payments/pay` 直接消失。
+    - `RefundController`：**三合一**，去类级 `@RequestMapping`，方法自带完整路径 ——
+      `POST /api/payments/{paymentNo}/refunds`（201）、`GET /api/refunds/{refundNo}`、
+      `POST /api/refunds/{refundNo}/resolve`（以上三者来自原 `RefundController`），
+      外加 `POST /internal/payments/refund-command`（原 `PaymentRefundCommandController` 的 B3，
+      **路径与契约逐字保留**：ADR-0067 TXRF/PMRF 双层互记，`order-service` 是调用方）。
+      构造由 4 参收敛为 3 参 `(RefundApplicationService, RefundRpcCallbackService, PaymentAutoRefundService)`。
+    - `FactsController`（新建）：合并 `ReconciliationFactsController` 的两条事实端点，
+      `GET /internal/payments/confirmed-facts`（保留）+ `GET /internal/refunds/confirmed-facts`
+      （**新路径**，原为 `/internal/payments/refunds/confirmed-facts`）。
+  - **B1/B2/B4 删除面（3 个旧 Controller 整类删除）**：
+    `PaymentRefundCommandController`（B1 `POST /internal/payments/query-amount` +
+    内容并入 `RefundController` 的 B3）、`RefundRpcController`（B2 `POST /internal/payments/refund-attempt`，
+    全仓零调用方零测试）、`ReconciliationFactsController`（内容并入 `FactsController`）。
+    B4 `POST /internal/payments/{paymentNo}/channel-callback` 与 B5 退款回调面在 T12 已收敛到
+    `POST /callbacks/channels/{channelCode}`，本次只做负向确认（本仓已无该 Controller）。
+  - **Controller 去 Repository（FR-009 / SC-009 硬门禁）**：三个 Controller 改造前直接注入仓储，
+    本次各抽出一个 application 服务承接：
+    - `UnknownQueueController`：`PaymentRepository` → 新建 `UnknownQueueQueryService`
+      （`payment/application/reliability/`），`view(Duration olderThan)` 返回
+      `UnknownQueueView(int total, long oldestAgeSeconds, Map<String,Long> buckets, List<UnknownQueueItem> items)`；
+      视图上限 `@Value("${payment.unknown.view-limit:100}")`。
+    - `PendingPostingAdminController`：`PendingPostingRepository` → 新建 `PostingAdminService`
+      （`payment/application/posting/`），`list(String status)` + `replay(String idempotencyKey)`
+      返回 `ReplayOutcome(ReplayResult result, PendingPosting posting)`，枚举
+      `NOT_FOUND` / `ALREADY_REPLAYED` / `DONE`；Controller 用 `switch (outcome.result())`
+      映射 404 / 409 / 200。
+    - `LimitController`：`UserPaymentLimitRepository` → 新建 `LimitAdminService`
+      （`payment/application/limit/`），`setLimit(...)` / `removeLimit(...)`。
+  - **B7 加开关**：`UnknownQueueController` 加
+    `@ConditionalOnProperty(name = "payment.ops.unknown-queue.enabled", matchIfMissing = true)` ——
+    **默认必须开启**（runbook 与 5 条 Prometheus 告警规则的排障入口），只提供「生产可关闭」能力。
+  - **B8 路径零变化**：`/internal/limits/**` 四条（`GET|PUT /users/{userId}`、
+    `GET /payments/{paymentNo}/operations`、`GET /diagnostics`）路径与契约均不动
+    （ADR-0071 明确其为 ADR-0048 的显式例外），本 Task 只把 Controller 从 `payment/limit/web`
+    迁至 `payment/api`（已在 T18② 完成）。
+  - **B9 正名为业务单号**：`POST /internal/payments/pending-postings/{id}/replay`
+    → `POST /internal/payments/pending-postings/{idempotencyKey}/replay`（ADR-0063：
+    数值 `id` 不得跨 HTTP）。`PendingPosting` 的唯一业务键 = `idempotencyKey`（ADR-0077 Ledger 派生），
+    实测其字符集 URL 安全 ⇒ **无需**登记 ADR-0063 例外。配套：
+    `PendingPostingRepository` 新增 `findByIdempotencyKey(String)`，
+    `MybatisPendingPostingRepository` 以 `Wrappers.<PendingPostingEntity>lambdaQuery()`
+    实现，`PendingPostingEntity` 补 `getIdempotencyKey()`。
+  - **DTO 去数值 ID**：`PaymentResponse` 去 `Long id`，`transactionId` → `transactionNo`
+    （**对外命名翻译**，领域字段名不变）；`RefundResponse` 去 `Long id`；
+    `PendingPostingResponse` 去 `Long id`。新建 `CreateRefundRequest`
+    （`orderNo`/`userId`/`amountMinor`/`currencyCode`/`reason`/`idempotencyKey`，
+    带 `@NotBlank` / `@Positive` / `@Size(min=3,max=3)`），替代原先直接吃领域 command 的入参。
+  - **路径连带迁移（调用方）**：`order-service/PaymentFeignClient`
+    `@PostMapping("/payments/pay")` → `@PostMapping("/api/payments")`；
+    `reconciliation-service/RefundFactsFeignClient`
+    `@GetMapping("/internal/payments/refunds/confirmed-facts")` → `@GetMapping("/internal/refunds/confirmed-facts")`；
+    `payment/api/WebConfig` 的 resolve 拦截路径 `/payments/*/resolve` → `/api/payments/*/resolve`。
+  - **既有测试断言的处置（零放宽，逐条留痕）**：
+    - `PaymentControllerPayTest#queryDelegatesBothCriteria`：改调 `controller.byPaymentNo("PM-test")`
+      （原调用的是已消失的单一 `query` 方法；**断言内容未变**，只是入口方法名随端点拆分而调整）。
+    - `InternalServiceAuthTest`：探针 `queryAmount(paymentNo)` → `unknownQueue()`
+      （`get("/internal/payments/unknown")`），`validServiceTokenPasses` 断言改为
+      `jsonPath("$.total").isNumber()` + `jsonPath("$.buckets").exists()`。
+      **依据（重要发现）**：spec 040 FR-016 建议的替代端点
+      `GET /internal/payments/refunds/{refundNo}` **在本 Feature 已迁出 `/internal/**`**
+      （现为 `GET /api/refunds/{refundNo}`）⇒ 该建议**已失效**。本测试验的是
+      「内部鉴权挂点仍被注册」这一结构保证，探针 MUST 落在 `/internal/**` 之下，
+      故改选 B7 的 `GET /internal/payments/unknown`。**未删测试、未改断言迎合**，
+      仅更换探针端点（040 FR-016 的原意）。
+  - **陈旧路径文档同步**：`RefundRepository`、`RefundResultProcessor` 的 javadoc 旧路径
+    `/internal/payments/refunds/...` → `/api/refunds/...`。
+  - **验证**：`./mvnw -B -q -pl payment-service -am -o compile` 与 `-o test-compile` 零 `[ERROR]`；
+    `./mvnw -B -pl payment-service -am -o test` = **EXIT=0 / BUILD SUCCESS**；
+    surefire XML 计数口径 `payment-service` = **78 文件 / 542 用例 / 0F / 0E / 0 skipped**
+    —— 与 T18 后基线**逐位相同**，零回归。非噪声 `[ERROR]` 行 0。
+  - **登记在案（本次未动，属 T21–T24）**：`deployment/mock-channel-web/.../demo.html:774`
+    仍调 `GET /payment/internal/payments/refunds/{pmrf}` ⇒ 应改 `/payment/api/refunds/{pmrf}`；
+    `deployment/e2e-tests/.../support/Api.java:92-94`、`:111-113`；
+    `deployment/demo/start-tunnel.sh:40`、`deployment/start-all.sh:127-137`、
+    `deployment/docker-compose.yml:354-366`、`deployment/start-container.sh:56-65` 的
+    `PAYMENT_CHANNEL_NOTIFY_URL` 示例仍写 `/internal/channels/ALIPAY/callback`
+    ⇒ 应改 `/callbacks/channels/ALIPAY`。
 
 ## 4. Schema、调用方、清理与交付
 

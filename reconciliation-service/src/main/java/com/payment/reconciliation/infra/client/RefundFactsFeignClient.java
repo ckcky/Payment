@@ -22,6 +22,6 @@ import java.util.List;
         configuration = FactsClientConfig.class)
 public interface RefundFactsFeignClient {
 
-    @GetMapping("/internal/payments/refunds/confirmed-facts")
+    @GetMapping("/internal/refunds/confirmed-facts")
     List<RefundFactDto> fetchConfirmedFacts(@RequestParam(value = "period", required = false) String period);
 }

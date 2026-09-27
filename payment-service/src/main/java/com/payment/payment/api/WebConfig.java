@@ -36,7 +36,9 @@ public class WebConfig implements WebMvcConfigurer {
     @Override
     public void addInterceptors(InterceptorRegistry registry) {
         registry.addInterceptor(resolveInterceptor)
-                .addPathPatterns("/payments/*/resolve")
+                // spec 041 / T19：支付收敛端点随 ADR-0084 决策 3 迁到 /api/payments/**，
+                // 守卫模式同步——漏改会让 X-Admin-Token 静默失效（人工裁定端点裸奔）。
+                .addPathPatterns("/api/payments/*/resolve")
                 // spec 034 / T9：台账人工重放端点与 resolve 同守卫（X-Admin-Token）
                 .addPathPatterns("/internal/payments/pending-postings/**");
         // spec 041 / T12：唯一回调入口 /callbacks/channels/** 不在 /internal/** 之下，

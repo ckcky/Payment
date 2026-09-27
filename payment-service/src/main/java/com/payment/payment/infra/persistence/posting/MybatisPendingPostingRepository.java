@@ -40,6 +40,13 @@ public class MybatisPendingPostingRepository implements PendingPostingRepository
     }
 
     @Override
+    public java.util.Optional<PendingPosting> findByIdempotencyKey(String idempotencyKey) {
+        PendingPostingEntity entity = mapper.selectOne(Wrappers.<PendingPostingEntity>lambdaQuery()
+                .eq(PendingPostingEntity::getIdempotencyKey, idempotencyKey));
+        return entity == null ? java.util.Optional.empty() : java.util.Optional.of(entity.toDomain());
+    }
+
+    @Override
     public List<PendingPosting> findDuePending(Instant now, List<Duration> backoff, int limit) {
         return mapper.selectList(Wrappers.<PendingPostingEntity>lambdaQuery()
                         .eq(PendingPostingEntity::getStatus, PendingPosting.PostingStatus.PENDING.name())
