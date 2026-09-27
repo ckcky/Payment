@@ -101,11 +101,11 @@ class ReliabilityMetricsTest {
             new SingleChannelRegistry(channel), null, null, new InMemoryChannelOrderRepository(),
             retryConfig, metrics);
     private final ChannelQueryService queryService =
-            new ChannelQueryService(payments, channel, resolution, config, metrics);
+            new ChannelQueryService(payments, com.payment.payment.support.PaymentTestStack.gatewayOver(channel, attempts), resolution, config, metrics);
 
     private Payment savePayment(long paymentId, long attemptId, PaymentStatus status) {
         // spec 041 / T16+T20：支付单记渠道单**业务单号**，故先造渠道单、再据此重建支付单。
-        ChannelOrder order = attempts.save(ChannelOrder.rehydrate(attemptId, "PM-" + paymentId, "mock", 0,
+        ChannelOrder order = attempts.save(ChannelOrder.rehydrate(attemptId, "PM-" + paymentId, "MOCK", 0,
                 Instant.now().minusSeconds(120), null, null, ChannelOrderStatus.ACCEPTED,
                 null, null, 0, 0L, "CNY"));
         Payment payment = Payment.rehydrate(paymentId, "PM-" + paymentId, "txn-" + paymentId, "order-" + paymentId, "user-1",
@@ -121,7 +121,7 @@ class ReliabilityMetricsTest {
     @Test
     void timeoutScanIncrementsPaymentTimeoutCounter() {
         savePayment(1L, 10L, PaymentStatus.PROCESSING);
-        TimeoutScanner scanner = new TimeoutScanner(payments, attempts, metrics, config);
+        TimeoutScanner scanner = new TimeoutScanner(payments, com.payment.payment.support.PaymentTestStack.gatewayOver(attempts), metrics, config);
 
         scanner.scan(Instant.now());
 
@@ -148,7 +148,7 @@ class ReliabilityMetricsTest {
     void channelQueryEmitsCounterAndRealUnknownDuration() {
         // 支付在进入 UNKNOWN 时记录 enteredUnknownAt，收敛时据此产出真实时长
         savePayment(3L, 30L, PaymentStatus.PROCESSING);
-        new TimeoutScanner(payments, attempts, metrics, config).scan(Instant.now());
+        new TimeoutScanner(payments, com.payment.payment.support.PaymentTestStack.gatewayOver(attempts), metrics, config).scan(Instant.now());
         assertThat(payments.findById(3L).orElseThrow().getEnteredUnknownAt()).isNotNull();
 
         channel.queryResult = ChannelResult.success("mock-q-ref");
@@ -175,7 +175,7 @@ class ReliabilityMetricsTest {
     void channelUnknownResultCountedAsChannelTimeoutProxy() {
         // 渠道契约：超时/断连 MUST 映射 UNKNOWN ⇒ UNKNOWN 结果 = channel_timeout 唯一可观测代理
         savePayment(4L, 40L, PaymentStatus.PROCESSING);
-        new TimeoutScanner(payments, attempts, metrics, config).scan(Instant.now());
+        new TimeoutScanner(payments, com.payment.payment.support.PaymentTestStack.gatewayOver(attempts), metrics, config).scan(Instant.now());
         channel.queryResult = ChannelResult.businessUnknown("still pending");
 
         queryService.queryRound();

@@ -64,6 +64,29 @@ public final class PaymentTestStack {
         return policy;
     }
 
+    /**
+     * 在给定渠道单仓储上装配「无注册表、无 Router」的门面（spec 041 / T18）。
+     *
+     * <p>反向路径（事实回带 / 退款渠道单收敛 / 超时扫描）只需要渠道单服务；
+     * 无注册表时 {@code requireRegistered} / {@code query} 会抛
+     * {@link IllegalStateException}——那些用例需要显式给注册表。</p>
+     */
+    public static ChannelGateway gatewayOver(InMemoryChannelOrderRepository orders) {
+        return new DefaultChannelGateway(null, null, null, orders, null);
+    }
+
+    /**
+     * 在给定渠道 + 渠道单仓储上装配「单通道注册表」门面（spec 041 / T18）。
+     *
+     * <p>既有单测的注入形态：一个渠道桩 + 一个内存渠道单仓储。等价于改造前
+     * 「单通道注册表 + 渠道单仓储」两个夹具参数。</p>
+     */
+    public static ChannelGateway gatewayOver(PaymentChannel channel,
+                                            InMemoryChannelOrderRepository orders) {
+        return new DefaultChannelGateway(
+                new SingleChannelRegistry(channel), null, null, orders, fastRetryPolicy());
+    }
+
     public PaymentApplicationService appService(PaymentChannel channel) {
         return appService(channel, null);
     }

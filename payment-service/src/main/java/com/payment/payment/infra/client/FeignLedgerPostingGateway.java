@@ -6,8 +6,8 @@ import com.payment.common.dto.rpc.AccountingEventType;
 import com.payment.common.dto.rpc.AccountingEventResponse;
 import com.payment.common.dto.rpc.AccountingSourceType;
 import com.payment.payment.application.LedgerPostingGateway;
-import com.payment.posting.application.PostingEventTypes;
-import com.payment.posting.application.PostingPendingRecorder;
+import com.payment.payment.application.posting.PostingEventTypes;
+import com.payment.payment.application.posting.PostingPendingRecorder;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 

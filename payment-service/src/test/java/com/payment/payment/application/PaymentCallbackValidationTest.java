@@ -119,7 +119,7 @@ class PaymentCallbackValidationTest {
         PaymentResultProcessor processor = new PaymentResultProcessor(payments, stack.gateway, stack.order);
         PaymentCallbackService callback = new PaymentCallbackService(processor, payments, obs.metrics, obs.audit);
         PaymentResultPort port = new DefaultPaymentResultPort(callback, null,
-                payments, attempts, obs.metrics, obs.audit);
+                payments, PaymentTestStack.gatewayOver(attempts), obs.metrics, obs.audit);
 
         ChannelRegistry registry = new StubChannelRegistry().register(AlipayChannelAdapter.CODE,
                 new AlipayChannelAdapter(AlipayChannelAdapter.Scenario.SUCCESS, gateway, true, APP_ID));

@@ -9,11 +9,11 @@ import com.payment.common.dto.channel.ChannelPayCommand;
 import com.payment.common.dto.channel.ChannelPayReceipt;
 import com.payment.common.dto.channel.ChannelPayStatus;
 import com.payment.common.dto.rpc.CreatePaymentRequest;
-import com.payment.channel.application.RouteContext;
+import com.payment.common.dto.channel.ChannelRouteContext;
 import com.payment.payment.domain.Payment;
 import com.payment.payment.domain.PaymentRepository;
 import com.payment.payment.domain.PaymentStatus;
-import com.payment.payment.mq.PaymentEventPublisher;
+import com.payment.payment.application.mq.PaymentEventPublisher;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
@@ -93,11 +93,13 @@ public class PaymentApplicationService {
 
     /**
      * 账本兼容构造（Feature 028 / FR-036）：保留既有重载签名，内部包装为
-     * 「<b>单通道注册表 + 恒等路由</b>」——{@code route()} 恒返回该通道 code，
-     * 且显式渠道校验恒通过。既有测试零改动（SC-012）。
+     * 「空记账网关」——不接账本时记账调用被丢弃，行为与改造前逐字一致（SC-012）。
      *
-     * <p>spec 037 / T4：垫片从本类迁入网关域的 {@link ChannelGateway#ofSingleChannel}——
-     * 资金动作域不再自己实现注册表。</p>
+     * <p><b>spec 041 / T18</b>：原「单通道」重载（参数为
+     * {@code com.payment.channel.application.PaymentChannel}）已删除——那个类型是
+     * <b>渠道域的内部件</b>，Payment 侧出现它即违反 ADR-0084 plan §2。调用方改为自己
+     * 装配门面（{@code ChannelGateway.ofSingleChannel(channel)}）后传入，本类只见
+     * {@link ChannelGateway} 一个渠道类型。</p>
      */
     public PaymentApplicationService(PaymentRepository paymentRepository,
                                      PaymentPersistence paymentPersistence,
@@ -105,9 +107,9 @@ public class PaymentApplicationService {
                                      LedgerPostingGateway ledgerGateway,
                                      BusinessMetrics metrics,
                                      StructuredAuditLogger auditLogger,
-                                     com.payment.channel.application.PaymentChannel singleChannel) {
+                                     ChannelGateway channelGateway) {
         this(paymentRepository, paymentPersistence, orderGateway, ledgerGateway,
-                metrics, auditLogger, ChannelGateway.ofSingleChannel(singleChannel), null);
+                metrics, auditLogger, channelGateway, null);
     }
 
     /**
@@ -303,7 +305,7 @@ public class PaymentApplicationService {
         // spec 037 / T4：选路经门面——无 Router 时门面内部回落「用调用方给的 code，缺省 MOCK」，
         // 与改造前本方法的兼容分支逐字等价（NFR-2）。
         return channelGateway.route(
-                new RouteContext(cmd.amountMinor(), cmd.currencyCode(), cmd.channelCode()));
+                new ChannelRouteContext(cmd.amountMinor(), cmd.currencyCode(), cmd.channelCode()));
     }
 
     /** 按业务单号查询（对外 GET / 跨服务引用一律用 paymentNo，ADR-0063）。 */

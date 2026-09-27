@@ -2,7 +2,7 @@ package com.payment.payment.infra.client;
 
 import com.payment.common.core.observability.BusinessMetrics;
 import com.payment.payment.application.LedgerPostingGateway;
-import com.payment.posting.application.PostingPendingRecorder;
+import com.payment.payment.application.posting.PostingPendingRecorder;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 

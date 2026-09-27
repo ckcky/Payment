@@ -115,7 +115,8 @@ class PaymentCallbackPathParityTest {
                 .register(AlipayChannelAdapter.CODE, alipay)
                 .register(MockChannelAdapter.CODE, new MockChannelAdapter(MockChannelAdapter.Scenario.SUCCESS));
         PaymentResultPort port = new DefaultPaymentResultPort(stack.callback, null,
-                payments, attempts, new NoopBusinessMetrics(), new StructuredAuditLogger());
+                payments, PaymentTestStack.gatewayOver(attempts),
+                new NoopBusinessMetrics(), new StructuredAuditLogger());
         handler = new ChannelCallbackHandler(registry, port, new NoopBusinessMetrics());
     }
 

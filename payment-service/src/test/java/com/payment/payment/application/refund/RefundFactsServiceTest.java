@@ -27,7 +27,8 @@ class RefundFactsServiceTest {
     private final InMemoryPaymentRepository payments = new InMemoryPaymentRepository();
 
     private RefundFactsService service() {
-        return new RefundFactsService(refunds, paymentAttempts, payments);
+        return new RefundFactsService(refunds,
+                com.payment.payment.support.PaymentTestStack.gatewayOver(paymentAttempts), payments);
     }
 
     private Payment payment(String paymentNo, String merchantId) {

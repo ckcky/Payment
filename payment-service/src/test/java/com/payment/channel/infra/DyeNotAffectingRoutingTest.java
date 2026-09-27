@@ -7,7 +7,7 @@ import com.payment.common.core.dye.DyeMode;
 import com.payment.common.core.observability.NoopBusinessMetrics;
 import com.payment.channel.application.ChannelRegistry;
 import com.payment.channel.application.PaymentChannel;
-import com.payment.channel.application.RouteContext;
+import com.payment.common.dto.channel.ChannelRouteContext;
 import com.payment.channel.infra.config.RoutingProperties;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -26,7 +26,7 @@ import org.junit.jupiter.api.Test;
  * 支付宝——哪怕运营只是想走 MOCK」这种与业务意图无关的副作用。渠道归属是业务事实
  * （落在 {@code channel_orders.channel_code} 列），不能由排障开关改写。</p>
  *
- * <p>断言方式：对<b>同一组</b> {@link RouteContext}，分别在未染色 / 显式 MOCK / SANDBOX
+ * <p>断言方式：对<b>同一组</b> {@link ChannelRouteContext}，分别在未染色 / 显式 MOCK / SANDBOX
  * 下选路，要求三次结果<b>逐一相同</b>——既覆盖「只表达支付意图」的自动选路（US2），
  * 也覆盖「显式指定渠道」的零干预路径（US3）。</p>
  */
@@ -89,7 +89,7 @@ class DyeNotAffectingRoutingTest {
         DyeContext.clear();
     }
 
-    private static String routeUnderRouter(ConfiguredChannelRouter router, RouteContext ctx) {
+    private static String routeUnderRouter(ConfiguredChannelRouter router, ChannelRouteContext ctx) {
         // route(...) 只产出渠道码字符串，本身不接触渠道协议（INV-4）；
         // 自动选路与显式指定走同一出口，本测试只关心「结果与染色无关」。
         return router.route(ctx);
@@ -99,7 +99,7 @@ class DyeNotAffectingRoutingTest {
     @DisplayName("自动选路：三种染色下选出**同一**渠道（默认优先级 ALIPAY）[FR-120][INV-3]")
     void autoRoutingIsDyeInvariant() {
         ConfiguredChannelRouter router = router();
-        RouteContext ctx = RouteContext.auto(10_00L, "CNY");
+        ChannelRouteContext ctx = ChannelRouteContext.auto(10_00L, "CNY");
 
         DyeContext.clear();
         String noDye = routeUnderRouter(router, ctx);
@@ -119,7 +119,7 @@ class DyeNotAffectingRoutingTest {
     @DisplayName("显式指定 MOCK：染色 SANDBOX 也不得改写调用方的显式意图（US3 零干预）[FR-120]")
     void explicitRequestedChannelSurvivesSandboxDye() {
         ConfiguredChannelRouter router = router();
-        RouteContext explicitMock = new RouteContext(10_00L, "CNY", "MOCK");
+        ChannelRouteContext explicitMock = new ChannelRouteContext(10_00L, "CNY", "MOCK");
 
         DyeContext.clear();
         String noDye = routeUnderRouter(router, explicitMock);
@@ -137,7 +137,7 @@ class DyeNotAffectingRoutingTest {
     @DisplayName("显式指定 ALIPAY：未染色时也返回 ALIPAY（染色不是选它的原因）")
     void explicitRequestedChannelIsHonoredWithoutDye() {
         ConfiguredChannelRouter router = router();
-        RouteContext explicitAlipay = new RouteContext(10_00L, "CNY", "ALIPAY");
+        ChannelRouteContext explicitAlipay = new ChannelRouteContext(10_00L, "CNY", "ALIPAY");
 
         DyeContext.clear();
         // 去掉染色后**依然**选 ALIPAY ⇒ 证明之前的 ALIPAY 来自显式意图，而非染色

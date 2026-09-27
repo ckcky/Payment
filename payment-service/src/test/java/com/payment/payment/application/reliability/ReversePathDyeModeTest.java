@@ -179,10 +179,12 @@ class ReversePathDyeModeTest {
 
     private static ChannelQueryService queryService(InMemoryChannelOrderRepository attempts,
                                                     PaymentChannel channel) {
-        // spec 037 / T4：主构造改为接门面（单通道门面 = 改造前的单通道注册表 + 恒等路由）
-        ChannelGateway gateway = ChannelGateway.ofSingleChannel(channel);
+        // spec 041 / T18：门面 = 单通道注册表 + 渠道单仓储（事实回带与先验校验都经它）
+        ChannelGateway gateway = new com.payment.channel.application.DefaultChannelGateway(
+                new com.payment.channel.application.SingleChannelRegistry(channel),
+                null, null, attempts, null);
         return new ChannelQueryService(new com.payment.payment.infra.InMemoryPaymentRepository(),
-                attempts, gateway, null, new ReliabilityConfig(), new NoopBusinessMetrics());
+                gateway, null, new ReliabilityConfig(), new NoopBusinessMetrics());
     }
 
     /** 触发一次「找不到 attempt 记录」的解析（借 UNKNOWN 支付走 queryRound 无支付可扫，故直接反射调私有方法）。 */

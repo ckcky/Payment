@@ -1,4 +1,4 @@
-package com.payment.payment.limit.application;
+package com.payment.payment.application.limit;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
@@ -8,7 +8,7 @@ import com.payment.payment.domain.LimitExceededException;
 import com.payment.payment.domain.LimitOperationType;
 import com.payment.payment.domain.LimitPeriod;
 import com.payment.payment.domain.UserPaymentLimit;
-import com.payment.payment.limit.infra.LimitProperties;
+import com.payment.payment.infra.limit.LimitProperties;
 import com.payment.payment.limit.support.InMemoryLimitRepositories;
 import java.time.Duration;
 import java.util.List;

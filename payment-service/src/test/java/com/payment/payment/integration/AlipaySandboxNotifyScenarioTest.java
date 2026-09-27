@@ -152,7 +152,8 @@ class AlipaySandboxNotifyScenarioTest {
         // 通用端点背后的真实链路：注册表（精确寻址 INV-6）→ 四步模板 → Payment 入向端口
         ChannelRegistry registry = new StubChannelRegistry().register(AlipayChannelAdapter.CODE, adapter);
         PaymentResultPort port = new DefaultPaymentResultPort(stack.callback, null,
-                payments, attempts, new NoopBusinessMetrics(), new StructuredAuditLogger());
+                payments, PaymentTestStack.gatewayOver(attempts),
+                new NoopBusinessMetrics(), new StructuredAuditLogger());
         handler = new ChannelCallbackHandler(registry, port, new NoopBusinessMetrics());
     }
 

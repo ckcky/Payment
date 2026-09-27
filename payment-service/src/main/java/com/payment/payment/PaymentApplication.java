@@ -7,11 +7,12 @@ import org.springframework.cloud.openfeign.EnableFeignClients;
 import org.springframework.scheduling.annotation.EnableScheduling;
 
 /**
- * payment-service（Feature 015 / P3 合并）：支付域 + 退款域单体部署。
- * 扫描范围同时覆盖 com.payment.payment、com.payment.channel 与 com.payment.posting
- * （spec 038：渠道网关域独立顶层包；spec 034：出站失败台账独立子域包）。
+ * payment-service（Feature 015 / P3 合并）：支付域 + 渠道网关域单体部署。
+ * 扫描范围同时覆盖 com.payment.payment 与 com.payment.channel
+ * （spec 038：渠道网关域独立顶层包；spec 041 / T18：原 com.payment.posting 旁路包已并入
+ * com.payment.payment，无需单独登记）。
  */
-@SpringBootApplication(scanBasePackages = {"com.payment.payment", "com.payment.channel", "com.payment.posting"})
+@SpringBootApplication(scanBasePackages = {"com.payment.payment", "com.payment.channel"})
 @EnableFeignClients(basePackages = {"com.payment.payment", "com.payment.channel"})
 @EnableScheduling
 @MapperScan({"com.payment.payment.infra.persistence", "com.payment.payment.infra.persistence.refund",

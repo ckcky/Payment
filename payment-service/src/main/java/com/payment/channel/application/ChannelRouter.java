@@ -1,5 +1,7 @@
 package com.payment.channel.application;
 
+import com.payment.common.dto.channel.ChannelRouteContext;
+
 /**
  * 支付渠道路由器（Feature 028 / FR-016，ADR-0073）：给定上下文，选出一个渠道码。
  *
@@ -8,7 +10,7 @@ package com.payment.channel.application;
  *
  * <p><b>三条硬约束</b>：
  * <ul>
- *   <li><b>确定性（INV-3 / FR-021）</b>：相同 {@link RouteContext} MUST 返回相同结果。
+ *   <li><b>确定性（INV-3 / FR-021）</b>：相同 {@link ChannelRouteContext} MUST 返回相同结果。
  *       实现中禁止随机数、时间、进程级计数器参与决策。</li>
  *   <li><b>不改选（FR-022）</b>：渠道调用失败后 MUST NOT 改选其他渠道——与 INV-2 互斥，
  *       自动降级属人类决策边界。</li>
@@ -28,5 +30,5 @@ public interface ChannelRouter {
      *         {@code INVALID_ARGUMENT}（HTTP 400）—— 显式指定的渠道未注册，
      *         或 {@code routing.enabled=false} 且未指定渠道。
      */
-    String route(RouteContext context);
+    String route(ChannelRouteContext context);
 }

@@ -20,7 +20,10 @@ import static org.assertj.core.api.Assertions.assertThat;
 class TimeoutScanTest {
 
     private TimeoutScanner scanner(TimeoutScannerHarness h, ReliabilityConfig cfg) {
-        return new TimeoutScanner(h.payments, h.attempts, new NoopBusinessMetrics(), cfg);
+        // spec 041 / T18：渠道单事实经门面回带（INV-003：Payment 不读 ChannelOrder）
+        return new TimeoutScanner(h.payments,
+                com.payment.payment.support.PaymentTestStack.gatewayOver(h.attempts),
+                new NoopBusinessMetrics(), cfg);
     }
 
     private static final class TimeoutScannerHarness {

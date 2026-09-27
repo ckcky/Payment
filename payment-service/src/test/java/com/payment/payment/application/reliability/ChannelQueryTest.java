@@ -73,13 +73,14 @@ class ChannelQueryTest {
                                     PaymentTestStack.fastRetryPolicy()), order);
             PaymentUnknownResolutionService resolution = new PaymentUnknownResolutionService(
                     payments, processor, new NoopBusinessMetrics(), new StructuredAuditLogger());
-            queryService = new ChannelQueryService(payments, channel, resolution, config,
-                    new NoopBusinessMetrics());
+            // spec 041 / T18：门面 = 单通道注册表 + 渠道单仓储（recordedPayTarget 从这里回带事实）
+            queryService = new ChannelQueryService(payments, com.payment.payment.support.PaymentTestStack.gatewayOver(channel, attempts),
+                    resolution, config, new NoopBusinessMetrics());
         }
 
         Payment unknownPayment(long paymentId, long attemptId) {
             // spec 041 / T16+T20：支付单记渠道单**业务单号**，故先造渠道单、再据此重建支付单。
-            ChannelOrder order = attempts.save(ChannelOrder.rehydrate(attemptId, "PM-" + paymentId, "mock", 0,
+            ChannelOrder order = attempts.save(ChannelOrder.rehydrate(attemptId, "PM-" + paymentId, "MOCK", 0,
                     Instant.now().minusSeconds(60), null, null, ChannelOrderStatus.ACCEPTED,
                     null, null, 0, 0L, "CNY"));
             Payment payment = Payment.rehydrate(paymentId, "PM-" + paymentId, "txn-" + paymentId, "order-" + paymentId, "user-1",

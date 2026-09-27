@@ -28,8 +28,9 @@ class PaymentRefundServiceTest {
     private final InMemoryChannelOrderRepository attempts = new InMemoryChannelOrderRepository();
 
     private PaymentRefundService service(MockChannelAdapter channel) {
-        return new PaymentRefundService(repository, attempts, channel, new NoopBusinessMetrics(),
-                new StructuredAuditLogger());
+        // spec 041 / T18：退款尝试编排只经门面（生效渠道事实 + 退款调用 + 渠道单落库）
+        return new PaymentRefundService(repository, com.payment.payment.support.PaymentTestStack.gatewayOver(channel, attempts),
+                new NoopBusinessMetrics(), new StructuredAuditLogger());
     }
 
     private Payment succeededPayment() {

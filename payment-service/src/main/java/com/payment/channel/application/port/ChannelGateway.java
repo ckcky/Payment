@@ -12,7 +12,7 @@ import com.payment.channel.application.ChannelRegistry;
 import com.payment.channel.application.ChannelRouter;
 import com.payment.channel.application.DefaultChannelGateway;
 import com.payment.channel.application.PaymentChannel;
-import com.payment.channel.application.RouteContext;
+import com.payment.common.dto.channel.ChannelRouteContext;
 import com.payment.common.core.dye.DyeMode;
 import com.payment.common.dto.channel.ChannelPayCommand;
 import com.payment.common.dto.channel.ChannelPayReceipt;
@@ -21,6 +21,8 @@ import com.payment.common.dto.channel.ChannelQueryCommand;
 import com.payment.common.dto.channel.ChannelQuerySnapshot;
 import com.payment.common.dto.channel.ChannelRefundCommand;
 import com.payment.common.dto.channel.ChannelRefundReceipt;
+import com.payment.common.dto.channel.ChannelRefundStatus;
+import com.payment.common.dto.channel.ChannelTarget;
 import com.payment.common.dto.channel.PaymentScene;
 
 import java.util.Optional;
@@ -69,7 +71,7 @@ public interface ChannelGateway {
      * 「调用方显式指定的渠道码，缺省 {@code MOCK}」——与改造前
      * {@code PaymentApplicationService#resolveChannelCode} 的兼容分支逐字一致。</p>
      */
-    String route(RouteContext context);
+    String route(ChannelRouteContext context);
 
     /**
      * 扣款（spec 041 / T16 模板方法，FR-004 / FR-002）。
@@ -218,6 +220,118 @@ public interface ChannelGateway {
      * <p>解析本身仍由 {@link #query} 在真正调用时完成；本方法只回答「可不可以」。</p>
      */
     void requireRegistered(String channelCode);
+
+    // ---------- 反向路径事实回带与渠道单写入（spec 041 / T18 / INV-003） ----------
+
+    /**
+     * 该支付单<b>已记录</b>的支付渠道目标（spec 041 / T18 / INV-006）。
+     *
+     * <p>选择规则（渠道单语义，故收在渠道域）：{@code attempt_type=PAYMENT}、状态非
+     * {@code PENDING}、渠道码非空，按主键 <b>升序</b>取第一条（最先建的那次交互）。
+     * 「多条时取哪一条」必须确定性——否则「查哪个渠道」这个决定会取决于数据库返回顺序
+     * （FR-272 / 修 S22）。</p>
+     *
+     * <p><b>INV-006</b>：主动查询 MUST 回原支付渠道，故本方法只回带<b>已记录</b>的值，
+     * 调用方据此寻址，<b>绝不</b>调 {@link #route} 重新选路——去问一个从未受理过这笔交易的
+     * 渠道，必然查不到，或更糟：查到别人的交易。</p>
+     *
+     * @return 已记录的支付渠道目标；无记录行时 {@link Optional#empty()}
+     *         （调用方据此抛 {@code INTERNAL_ERROR}——不猜渠道）
+     */
+    Optional<ChannelTarget> recordedPayTarget(String paymentNo);
+
+    /**
+     * 该支付单<b>生效</b>的支付渠道目标（spec 041 / T18 / INV-007）。
+     *
+     * <p>选择规则：{@code attempt_type=PAYMENT}、状态 <b>{@code SUCCEEDED}</b>、渠道码非空，
+     * 按主键升序取第一条。与 {@link #recordedPayTarget} 的差别只在状态过滤
+     * ——退款是「把钱退回原路」，只有<b>成功过的</b>那次交互才定义了「原路」。</p>
+     *
+     * @return 生效支付渠道目标；无成功记录时 {@link Optional#empty()}
+     *         （调用方据此拒绝退款——<b>绝不静默回落默认渠道</b>，资金安全红线）
+     */
+    Optional<ChannelTarget> effectivePayTarget(String paymentNo);
+
+    /**
+     * 该支付单<b>已记录</b>的退款渠道目标（spec 041 / T18 / INV-006）。
+     *
+     * <p>选择规则：{@code attempt_type=REFUND}、状态非 {@code PENDING}、渠道码非空，
+     * 按主键升序取第一条。退款主动查询用它寻址（与支付查询同型）。</p>
+     *
+     * @return 已记录的退款渠道目标；无记录行时 {@link Optional#empty()}
+     */
+    Optional<ChannelTarget> recordedRefundTarget(String paymentNo);
+
+    /**
+     * 该支付单<b>已成功</b>的退款渠道目标（spec 041 / T18；对账事实抽取用）。
+     *
+     * <p>选择规则：{@code attempt_type=REFUND}、状态 {@code SUCCEEDED}、渠道引用非空，
+     * 按主键 <b>降序</b>取第一条（重试多笔时确定性指向<b>最终成功</b>那条流水；
+     * 旧实现「无状态过滤取首条」会让渠道引用指向失败尝试——spec 032 / C-22 修 H19）。</p>
+     *
+     * @return 已成功的退款渠道目标；无成功尝试时 {@link Optional#empty()}
+     *         （调用方据此回落合成引用并 WARN 留痕）
+     */
+    Optional<ChannelTarget> succeededRefundTarget(String paymentNo);
+
+    /**
+     * 按渠道单<b>业务单号</b>取渠道单事实（spec 041 / T18；ADR-0063：业务单号寻址）。
+     *
+     * <p>超时收敛需要「本次交互何时发起」，对账事实抽取需要「渠道引用」——两者都是
+     * 单行事实，不需要渠道单聚合。</p>
+     *
+     * @return 渠道单事实；该业务单号无对应行时 {@link Optional#empty()}
+     */
+    Optional<ChannelTarget> channelOrderTarget(String channelNo);
+
+    /**
+     * 该支付单全部支付渠道单<b>已记录</b>的渠道引用（spec 041 / T18；回调串号校验用）。
+     *
+     * <p>返回的是<b>非空</b>引用的集合：受理阶段渠道可能还没给流水号（{@code null}），
+     * 首次通知正是回填时机，不算不一致。调用方据此判定「通知里的引用与本单已记录的值是否冲突」
+     * ——报文里的引用必须等于本单记录值（INV-008 / 串号检查）。</p>
+     *
+     * <p>刻意返回<b>集合</b>而非单个值：判定规则是「任一已记录引用与通知不符即拒绝」，
+     * 压成单值会让「多条 PAYMENT 行且引用互不相同」这种脏数据被静默放过。</p>
+     */
+    java.util.List<String> recordedPayChannelReferences(String paymentNo);
+
+    /**
+     * 落一条退款渠道尝试（spec 041 / T18 / INV-005）。
+     *
+     * <p>「创建 + 收敛 + 落库」整体归渠道域（写入口唯一）：Payment 侧只交出资金口径
+     * （所属支付单金额，而非退款金额——spec 018 / D2）与权威渠道结果，
+     * <b>不</b>自己 new / converge / save，也不自己 catch 重复键——
+     * 「重复键意味着什么」需要渠道引用的语义，只有渠道域能答。</p>
+     *
+     * @param paymentNo        所属支付单号
+     * @param channelCode      渠道编号（取自 {@link #effectivePayTarget}，INV-006）
+     * @param amountMinor      所属支付单金额（最小货币单位）
+     * @param currencyCode     币种
+     * @param status           渠道三档退款结论
+     * @param channelReference 渠道退款流水号（渠道未回带时可为 {@code null}）
+     * @param reason           失败/无结论原因
+     */
+    void recordRefundChannel(String paymentNo, String channelCode, long amountMinor,
+                             String currencyCode, ChannelRefundStatus status,
+                             String channelReference, String reason);
+
+    /**
+     * 收敛该支付单的退款渠道单到终态（spec 041 / T18）。
+     *
+     * <p>匹配规则（渠道单语义，故收在渠道域）：优先按 {@code channelReference} 精确匹配；
+     * 精确引用存在但无匹配行时，若该支付单<b>恰有一条</b>未收敛（UNKNOWN/ACCEPTED）退款渠道单，
+     * 回退该行并回填渠道引用（单一在途退款的归属无歧义）；零条或多条时不臆测归属（只 WARN）。
+     * 引用为空（resolve 路径）回退该支付单<b>最近一条未收敛</b>的退款渠道单。
+     * 终态吸收/重复收敛天然幂等。</p>
+     *
+     * @param paymentNo        所属支付单号（渠道单的归属锚点）
+     * @param channelReference 渠道退款流水号（可为 {@code null}）
+     * @param status           渠道三档结论（仅 SUCCESS/FAILURE 有效，UNKNOWN 不收敛）
+     * @param reason           失败原因（{@code null} 时取默认文案）
+     */
+    void convergeRefundChannel(String paymentNo, String channelReference,
+                               ChannelRefundStatus status, String reason);
 
     // ---------- 兼容构造工厂（既有测试的注入形态，NFR-2 零改动） ----------
 

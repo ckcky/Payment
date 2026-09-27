@@ -12,6 +12,9 @@ import com.payment.common.dto.channel.ChannelQuerySnapshot;
 import com.payment.common.dto.channel.ChannelRefundCommand;
 import com.payment.common.dto.channel.ChannelRefundReceipt;
 import com.payment.common.dto.channel.ChannelRefundStatus;
+// spec 041 / T18②：选路上下文从 channel.application.RouteContext 改名迁入 common-dto
+// （它是跨边界契约——Payment 侧也要构造它来请求选路）
+import com.payment.common.dto.channel.ChannelRouteContext;
 import com.payment.common.dto.channel.PaymentScene;
 import com.payment.payment.application.PaymentApplicationService;
 import com.payment.payment.application.PaymentRefundService;
@@ -152,12 +155,12 @@ class ChannelGatewayTest {
     void routeUsesRouterWhenPresent() {
         ChannelGateway withRouter = new DefaultChannelGateway(
                 new SingleChannelRegistry(new StubChannel(CODE)), ctx -> "ROUTED");
-        assertThat(withRouter.route(RouteContext.auto(100L, "CNY"))).isEqualTo("ROUTED");
+        assertThat(withRouter.route(ChannelRouteContext.auto(100L, "CNY"))).isEqualTo("ROUTED");
 
         ChannelGateway withoutRouter =
                 new DefaultChannelGateway(new SingleChannelRegistry(new StubChannel(CODE)), null);
-        assertThat(withoutRouter.route(new RouteContext(100L, "CNY", "ALIPAY"))).isEqualTo("ALIPAY");
-        assertThat(withoutRouter.route(RouteContext.auto(100L, "CNY"))).isEqualTo("MOCK");
+        assertThat(withoutRouter.route(new ChannelRouteContext(100L, "CNY", "ALIPAY"))).isEqualTo("ALIPAY");
+        assertThat(withoutRouter.route(ChannelRouteContext.auto(100L, "CNY"))).isEqualTo("MOCK");
     }
 
     @Test
@@ -179,7 +182,7 @@ class ChannelGatewayTest {
         ChannelGateway gateway = new DefaultChannelGateway(null, null);
 
         assertThat(gateway.supportedScenes(CODE)).isNull();
-        assertThat(gateway.route(new RouteContext(100L, "CNY", "ALIPAY"))).isEqualTo("ALIPAY");
+        assertThat(gateway.route(new ChannelRouteContext(100L, "CNY", "ALIPAY"))).isEqualTo("ALIPAY");
     }
 
     // ---------- 结构收口（SC-002） ----------

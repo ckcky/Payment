@@ -64,8 +64,9 @@ class PaymentResultPortTest {
                 null, 0, null, 0, 1, "M001"));
 
         // 退款侧协作者置 null：本类只验支付回调路径（退款路径由既有退款单测覆盖）
+        // spec 041 / T18：串号校验的「已记录引用」经渠道网关门面回带（不再直连渠道单仓储）
         port = new DefaultPaymentResultPort(stack.callback, null,
-                stack.payments, stack.attempts, obs.metrics, obs.audit);
+                stack.payments, PaymentTestStack.gatewayOver(stack.attempts), obs.metrics, obs.audit);
     }
 
     private static ChannelPayNotified notified(ChannelPayStatus status, String channelRef,

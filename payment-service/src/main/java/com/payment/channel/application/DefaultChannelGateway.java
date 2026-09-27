@@ -2,6 +2,7 @@ package com.payment.channel.application;
 
 import com.payment.channel.application.port.ChannelGateway;
 import com.payment.channel.domain.ChannelOrder;
+import com.payment.channel.domain.ChannelOrderStatus;
 import com.payment.common.core.dye.DyeContext;
 import com.payment.common.core.dye.DyeMode;
 import com.payment.common.core.id.BusinessNoType;
@@ -15,6 +16,8 @@ import com.payment.common.dto.channel.ChannelQuerySnapshot;
 import com.payment.common.dto.channel.ChannelRefundCommand;
 import com.payment.common.dto.channel.ChannelRefundReceipt;
 import com.payment.common.dto.channel.ChannelRefundStatus;
+import com.payment.common.dto.channel.ChannelRouteContext;
+import com.payment.common.dto.channel.ChannelTarget;
 import com.payment.common.dto.channel.PayCredential;
 import com.payment.common.dto.channel.PaymentScene;
 import org.slf4j.Logger;
@@ -24,6 +27,8 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Component;
 
 import java.time.Duration;
+import java.util.Comparator;
+import java.util.List;
 import java.util.Optional;
 import java.util.Set;
 import java.util.function.Supplier;
@@ -172,7 +177,7 @@ public class DefaultChannelGateway implements ChannelGateway {
     }
 
     @Override
-    public String route(RouteContext context) {
+    public String route(ChannelRouteContext context) {
         if (router != null) {
             return router.route(context);
         }
@@ -439,11 +444,7 @@ public class DefaultChannelGateway implements ChannelGateway {
     @Override
     public String convergeChannelOrder(String channelNo, ChannelPayStatus status,
                                        String channelReference, String reason, int retries) {
-        if (channelOrderService == null) {
-            throw new IllegalStateException(
-                    "channel gateway has no channel order service: convergence requires one");
-        }
-        return channelOrderService
+        return requireChannelOrderService()
                 .converge(channelNo, status, channelReference, reason, retries)
                 .getChannelCode();
     }
@@ -452,6 +453,119 @@ public class DefaultChannelGateway implements ChannelGateway {
     public void requireRegistered(String channelCode) {
         // 委托解析即校验：未注册由注册表抛 INVALID_ARGUMENT（错误口径与 query 一致）
         requireRegistry().resolve(channelCode);
+    }
+
+    // ---------- 反向路径事实回带与渠道单写入（spec 041 / T18 / INV-003） ----------
+
+    @Override
+    public Optional<ChannelTarget> recordedPayTarget(String paymentNo) {
+        return firstTarget(paymentNo, ChannelOrder.TYPE_PAYMENT, false, false);
+    }
+
+    @Override
+    public Optional<ChannelTarget> effectivePayTarget(String paymentNo) {
+        return firstTarget(paymentNo, ChannelOrder.TYPE_PAYMENT, true, false);
+    }
+
+    @Override
+    public Optional<ChannelTarget> recordedRefundTarget(String paymentNo) {
+        return firstTarget(paymentNo, ChannelOrder.TYPE_REFUND, false, false);
+    }
+
+    @Override
+    public Optional<ChannelTarget> succeededRefundTarget(String paymentNo) {
+        return firstTarget(paymentNo, ChannelOrder.TYPE_REFUND, true, true);
+    }
+
+    @Override
+    public Optional<ChannelTarget> channelOrderTarget(String channelNo) {
+        if (channelOrderService == null || channelNo == null || channelNo.isBlank()) {
+            return Optional.empty();
+        }
+        return channelOrderService.findByChannelNo(channelNo).map(DefaultChannelGateway::toTarget);
+    }
+
+    @Override
+    public List<String> recordedPayChannelReferences(String paymentNo) {
+        if (channelOrderService == null || paymentNo == null || paymentNo.isBlank()) {
+            return List.of();
+        }
+        return channelOrderService.findByPaymentNo(paymentNo).stream()
+                .filter(a -> ChannelOrder.TYPE_PAYMENT.equals(a.getAttemptType()))
+                .map(ChannelOrder::getChannelReference)
+                .filter(ref -> ref != null && !ref.isBlank())
+                .toList();
+    }
+
+    @Override
+    public void recordRefundChannel(String paymentNo, String channelCode, long amountMinor,
+                                    String currencyCode, ChannelRefundStatus status,
+                                    String channelReference, String reason) {
+        // 「创建 + 收敛 + 落库」整体归渠道单服务（写入口唯一，INV-005）：重复键语义由渠道域裁决。
+        requireChannelOrderService().recordRefundAttempt(paymentNo, channelCode,
+                amountMinor, currencyCode, status, channelReference, reason);
+    }
+
+    @Override
+    public void convergeRefundChannel(String paymentNo, String channelReference,
+                                      ChannelRefundStatus status, String reason) {
+        RefundChannelConvergence.converge(
+                requireChannelOrderService(), paymentNo, channelReference, status, reason);
+    }
+
+    /**
+     * 按「尝试类型 + 是否要求终态成功」筛出渠道单事实（spec 041 / T18）。
+     *
+     * <p>选择规则的两条纪律都在这一个方法里，避免每个调用点各写一遍：</p>
+     * <ul>
+     *   <li><b>渠道码非空</b>：渠道码为空的行走不了任何反向路径（解析不出渠道实现）；</li>
+     *   <li><b>确定性排序</b>：按主键 id <b>升序</b>取第一条（最先建的那次交互），
+     *       除非要求「成功且带引用」（{@code latestSucceededWithReference}）——那种场景要的是
+     *       <b>最终成功</b>那条流水，故按 id <b>降序</b>（spec 032 / C-22 修 H19）。</li>
+     * </ul>
+     *
+     * <p>{@code id} 为 {@code null}（未落库的内存态）时排到末位，与改造前
+     * {@code Comparator.nullsLast(...)} 的口径一致。</p>
+     *
+     * @param paymentNo                    所属支付单号
+     * @param attemptType                  {@link ChannelOrder#TYPE_PAYMENT} / {@link ChannelOrder#TYPE_REFUND}
+     * @param requireSucceeded             {@code true} = 只要 {@code SUCCEEDED} 行
+     * @param latestSucceededWithReference {@code true} = 取 id 最大且带渠道引用的成功行（对账事实抽取）
+     */
+    private Optional<ChannelTarget> firstTarget(String paymentNo, String attemptType,
+                                                boolean requireSucceeded,
+                                                boolean latestSucceededWithReference) {
+        if (channelOrderService == null || paymentNo == null || paymentNo.isBlank()) {
+            return Optional.empty();
+        }
+        Comparator<ChannelOrder> byId = Comparator.comparing(ChannelOrder::getId,
+                Comparator.nullsLast(Comparator.naturalOrder()));
+        return channelOrderService.findByPaymentNo(paymentNo).stream()
+                .filter(a -> attemptType.equals(a.getAttemptType()))
+                .filter(a -> a.getChannelCode() != null && !a.getChannelCode().isBlank())
+                .filter(a -> requireSucceeded
+                        ? a.getStatus() == ChannelOrderStatus.SUCCEEDED
+                        : a.getStatus() != ChannelOrderStatus.PENDING)
+                .filter(a -> !latestSucceededWithReference
+                        || (a.getChannelReference() != null && !a.getChannelReference().isBlank()))
+                .sorted(latestSucceededWithReference ? byId.reversed() : byId)
+                .findFirst()
+                .map(DefaultChannelGateway::toTarget);
+    }
+
+    /** 渠道单聚合 → 跨域事实（spec 041 / T18）。只带业务单号，不带 {@code channel_orders.id}（ADR-0063）。 */
+    private static ChannelTarget toTarget(ChannelOrder order) {
+        return new ChannelTarget(order.getChannelNo(), order.getPaymentNo(), order.getChannelCode(),
+                order.getChannelReference(), order.getRequestedAt(), order.getChannelMode());
+    }
+
+    /** 渠道单服务缺失（兼容构造）时的统一处置：装配缺失属编程错误，不静默回落。 */
+    private ChannelOrderService requireChannelOrderService() {
+        if (channelOrderService == null) {
+            throw new IllegalStateException(
+                    "channel gateway has no channel order service: channel order operations require one");
+        }
+        return channelOrderService;
     }
 
     private ChannelRegistry requireRegistry() {

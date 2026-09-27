@@ -10,7 +10,7 @@ import com.payment.common.dto.channel.ChannelPayStatus;
 import com.payment.channel.application.port.ChannelGateway;
 import com.payment.payment.domain.Payment;
 import com.payment.payment.domain.PaymentRepository;
-import com.payment.payment.mq.PaymentEventPublisher;
+import com.payment.payment.application.mq.PaymentEventPublisher;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.ObjectProvider;
@@ -53,7 +53,7 @@ public class PaymentResultProcessor {
      * null = 不登记，行为与 034 前完全一致（SC-012）。
      */
     @Autowired(required = false)
-    private com.payment.posting.application.PostingPendingRecorder pendingRecorder;
+    private com.payment.payment.application.posting.PostingPendingRecorder pendingRecorder;
 
     /**
      * 生产主构造：Spring 必须唯一确定地选它（另有测试用兼容构造，故显式标注）。
@@ -286,9 +286,9 @@ public class PaymentResultProcessor {
             return; // 手工构造（既有测试）缺省不登记
         }
         pendingRecorder.recordFailure(
-                com.payment.posting.application.PostingEventTypes.ORDER_NOTIFY_SUCCEEDED,
+                com.payment.payment.application.posting.PostingEventTypes.ORDER_NOTIFY_SUCCEEDED,
                 "PAYMENT", paymentNo,
-                com.payment.posting.application.PostingEventTypes.ORDER_NOTIFY_SUCCEEDED + ":" + paymentNo,
+                com.payment.payment.application.posting.PostingEventTypes.ORDER_NOTIFY_SUCCEEDED + ":" + paymentNo,
                 request, ex.getMessage());
     }
 }

@@ -41,7 +41,8 @@ class PaymentFactsServiceTest {
         failed.fail("declined");
         payments.save(failed);
 
-        PaymentFactsService service = new PaymentFactsService(payments, attempts);
+        PaymentFactsService service = new PaymentFactsService(payments,
+                com.payment.payment.support.PaymentTestStack.gatewayOver(attempts));
         List<PaymentFactResponse> facts = service.confirmedFacts();
 
         assertThat(facts).hasSize(1);

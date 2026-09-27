@@ -8,7 +8,7 @@ import com.payment.common.core.error.ErrorCodes;
 import com.payment.common.core.observability.NoopBusinessMetrics;
 import com.payment.channel.application.ChannelRegistry;
 import com.payment.channel.application.PaymentChannel;
-import com.payment.channel.application.RouteContext;
+import com.payment.common.dto.channel.ChannelRouteContext;
 import com.payment.channel.application.SingleChannelRegistry;
 import com.payment.channel.infra.config.RoutingProperties;
 import java.util.LinkedHashMap;
@@ -139,7 +139,7 @@ class ConfiguredChannelRouterTest {
     void autoRoutingPicksLowestPriorityEnabledChannel() {
         ConfiguredChannelRouter router = router(ALL, defaultProps());
 
-        assertThat(router.route(RouteContext.auto(100, "CNY"))).isEqualTo("ALIPAY");
+        assertThat(router.route(ChannelRouteContext.auto(100, "CNY"))).isEqualTo("ALIPAY");
     }
 
     @Test
@@ -150,7 +150,7 @@ class ConfiguredChannelRouterTest {
         rules.put("MOCK", new int[] {1, 90});
         ConfiguredChannelRouter router = router(ALL, props(true, rules));
 
-        assertThat(router.route(RouteContext.auto(100, "CNY"))).isEqualTo("WECHAT");
+        assertThat(router.route(ChannelRouteContext.auto(100, "CNY"))).isEqualTo("WECHAT");
     }
 
     /** INV-3：同优先级时按渠道码字典序，结果必须唯一确定（无随机、无计数器）。 */
@@ -163,10 +163,10 @@ class ConfiguredChannelRouterTest {
         ConfiguredChannelRouter router = router(ALL, props(true, rules));
 
         // ALIPAY < MOCK < WECHAT 字典序
-        assertThat(router.route(RouteContext.auto(100, "CNY"))).isEqualTo("ALIPAY");
+        assertThat(router.route(ChannelRouteContext.auto(100, "CNY"))).isEqualTo("ALIPAY");
         // INV-3 确定性：重复调用结果恒等
         for (int i = 0; i < 20; i++) {
-            assertThat(router.route(RouteContext.auto(100, "CNY"))).isEqualTo("ALIPAY");
+            assertThat(router.route(ChannelRouteContext.auto(100, "CNY"))).isEqualTo("ALIPAY");
         }
     }
 
@@ -186,8 +186,8 @@ class ConfiguredChannelRouterTest {
                 registry(List.of(stub("MOCK"), stub("WECHAT"), stub("ALIPAY")), properties),
                 properties, new NoopBusinessMetrics());
 
-        assertThat(forward.route(RouteContext.auto(1, "CNY")))
-                .isEqualTo(reverse.route(RouteContext.auto(1, "CNY")))
+        assertThat(forward.route(ChannelRouteContext.auto(1, "CNY")))
+                .isEqualTo(reverse.route(ChannelRouteContext.auto(1, "CNY")))
                 .isEqualTo("ALIPAY");
     }
 
@@ -202,7 +202,7 @@ class ConfiguredChannelRouterTest {
         ConfiguredChannelRouter router = new ConfiguredChannelRouter(
                 new SingleChannelRegistry(stub("MOCK")), properties, new NoopBusinessMetrics());
 
-        assertThatThrownBy(() -> router.route(RouteContext.auto(100, "CNY")))
+        assertThatThrownBy(() -> router.route(ChannelRouteContext.auto(100, "CNY")))
                 .isInstanceOf(BizException.class)
                 .satisfies(e -> assertThat(((BizException) e).getCode())
                         .isEqualTo(ErrorCodes.NO_AVAILABLE_CHANNEL));
@@ -218,21 +218,21 @@ class ConfiguredChannelRouterTest {
         ConfiguredChannelRouter router = router(ALL, props(true, rules));
 
         // enabled=false 的语义是「别自动挑我」，不是「禁止使用」（L3）
-        assertThat(router.route(new RouteContext(100, "CNY", "WECHAT"))).isEqualTo("WECHAT");
+        assertThat(router.route(new ChannelRouteContext(100, "CNY", "WECHAT"))).isEqualTo("WECHAT");
     }
 
     @Test
     void explicitChannelOverridesPriority() {
         ConfiguredChannelRouter router = router(ALL, defaultProps());
 
-        assertThat(router.route(new RouteContext(100, "CNY", "MOCK"))).isEqualTo("MOCK");
+        assertThat(router.route(new ChannelRouteContext(100, "CNY", "MOCK"))).isEqualTo("MOCK");
     }
 
     @Test
     void explicitUnregisteredChannelRaisesInvalidArgument() {
         ConfiguredChannelRouter router = router(ALL, defaultProps());
 
-        assertThatThrownBy(() -> router.route(new RouteContext(100, "CNY", "PAYPAL")))
+        assertThatThrownBy(() -> router.route(new ChannelRouteContext(100, "CNY", "PAYPAL")))
                 .isInstanceOf(BizException.class)
                 .satisfies(e -> assertThat(((BizException) e).getCode()).isEqualTo(ErrorCodes.INVALID_ARGUMENT))
                 .hasMessageContaining("ALIPAY");
@@ -249,7 +249,7 @@ class ConfiguredChannelRouterTest {
         ConfiguredChannelRouter router = router(ALL, properties);
 
         // FR-034：明确拒绝，不偷偷改选——不篡改调用方意图
-        assertThatThrownBy(() -> router.route(new RouteContext(100, "CNY", "WECHAT")))
+        assertThatThrownBy(() -> router.route(new ChannelRouteContext(100, "CNY", "WECHAT")))
                 .isInstanceOf(BizException.class)
                 .satisfies(e -> assertThat(((BizException) e).getCode())
                         .isEqualTo(ErrorCodes.CHANNEL_UNAVAILABLE));
@@ -263,10 +263,10 @@ class ConfiguredChannelRouterTest {
                 "MOCK", new int[] {1, 90}))));
 
         // 灰度关闭 = 旧行为：channelCode 必填
-        assertThatThrownBy(() -> router.route(RouteContext.auto(100, "CNY")))
+        assertThatThrownBy(() -> router.route(ChannelRouteContext.auto(100, "CNY")))
                 .isInstanceOf(BizException.class)
                 .satisfies(e -> assertThat(((BizException) e).getCode()).isEqualTo(ErrorCodes.INVALID_ARGUMENT));
-        assertThat(router.route(new RouteContext(100, "CNY", "MOCK"))).isEqualTo("MOCK");
+        assertThat(router.route(new ChannelRouteContext(100, "CNY", "MOCK"))).isEqualTo("MOCK");
     }
 
     // ---- 可用性叠加（FR-034 / FR-035） ----
@@ -277,7 +277,7 @@ class ConfiguredChannelRouterTest {
                 RoutingProperties.AvailabilityStatus.DEGRADED);
 
         // ALIPAY 优先级最优但降级 → 让位给 UP 的 WECHAT
-        assertThat(fixture.router.route(RouteContext.auto(100, "CNY"))).isEqualTo("WECHAT");
+        assertThat(fixture.router.route(ChannelRouteContext.auto(100, "CNY"))).isEqualTo("WECHAT");
     }
 
     @Test
@@ -285,7 +285,7 @@ class ConfiguredChannelRouterTest {
         RouterFixture fixture = defaultPropsWithAvailability("ALIPAY",
                 RoutingProperties.AvailabilityStatus.DOWN);
 
-        assertThat(fixture.router.route(RouteContext.auto(100, "CNY"))).isEqualTo("WECHAT");
+        assertThat(fixture.router.route(ChannelRouteContext.auto(100, "CNY"))).isEqualTo("WECHAT");
     }
 
     @Test

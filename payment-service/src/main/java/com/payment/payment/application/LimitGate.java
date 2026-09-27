@@ -1,8 +1,8 @@
 package com.payment.payment.application;
 
-import com.payment.payment.limit.application.LimitPendingRecycler;
-import com.payment.payment.limit.application.LimitReserveService;
-import com.payment.payment.limit.infra.LimitProperties;
+import com.payment.payment.application.limit.LimitPendingRecycler;
+import com.payment.payment.application.limit.LimitReserveService;
+import com.payment.payment.infra.limit.LimitProperties;
 import org.springframework.stereotype.Component;
 
 /**
