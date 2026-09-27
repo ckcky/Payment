@@ -21,7 +21,7 @@ import java.util.Map;
  * {@link ChannelPayReceipt#channelNo()} <b>回带</b>给调用方。</p>
  *
  * <p>旧形态 {@code ChargeRequest(paymentNo, attemptId, ...)} 里的 {@code attemptId} 是
- * {@code payment_attempts.id}——数据库自增<b>数值主键</b>，违反 ADR-0063「跨系统标识一律业务单号，
+ * {@code channel_orders.id}——数据库自增<b>数值主键</b>，违反 ADR-0063「跨系统标识一律业务单号，
  * 禁止数值 ID」。本契约内<b>不得出现任何 {@code Long} 分量</b>，由
  * {@code ChannelContractTest#outboundContractsCarryNoNumericPrimaryKey} 钉死。</p>
  *

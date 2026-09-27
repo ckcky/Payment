@@ -58,8 +58,9 @@ import static org.assertj.core.api.Assertions.assertThat;
  *
  * <h3>T6 迁移说明（断言口径的<b>唯一</b>变化）</h3>
  * <p>③ 原先打的是支付宝专属端点 {@code POST /internal/channels/alipay/notify}
- * （{@code AlipayNotifyController}，FR-015 已删除），现打<b>通用端点</b>
- * {@code POST /internal/channels/ALIPAY/callback}。本类因此驱动
+ * （{@code AlipayNotifyController}，FR-015 已删除），T6 起改打<b>通用端点</b>
+ * （当时路径为 {@code /internal/channels/ALIPAY/callback}，spec 041 / T12 再改名为
+ * <b>{@code POST /callbacks/channels/ALIPAY}</b>）。本类因此驱动
  * {@link ChannelCallbackHandler}（通用端点背后的四步模板）而非那个 Controller。</p>
  *
  * <p>由此带来的断言口径变化只有一处：应答断言从 {@code ResponseEntity} 的
@@ -73,7 +74,7 @@ class AlipaySandboxNotifyScenarioTest {
     private static final String PAYMENT_NO = "PM-SCENARIO-1";
 
     /** 回调地址：T6 起统一为通用端点（路径段即渠道码，INV-6 精确寻址）。 */
-    private static final String NOTIFY_URL = "http://localhost:8084/internal/channels/ALIPAY/callback";
+    private static final String NOTIFY_URL = "http://localhost:8084/callbacks/channels/ALIPAY";
 
     private static final String APP_ID = "sandbox-app-1";
 

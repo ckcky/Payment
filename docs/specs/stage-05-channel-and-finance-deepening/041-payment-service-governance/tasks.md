@@ -781,7 +781,68 @@
     = **EXIT=0 / BUILD SUCCESS**，非噪声 `[ERROR]` 行 0。
   - **登记在案（属 T27 活文档 sweep）**：`CHANGELOG.md`、`docs/operations/runbook.md`、
     `docs/architecture/systems/{payment,reconciliation}-service.md` 里的旧端点表述。
-- [ ] T24 旧源码/资源：删除旧顶层包、API、DTO、配置、兼容垫片和对应测试。依赖：T11–T23。追溯：FR-013。验收：负向 `rg` 与编译。
+- [x] T24 旧源码/资源：删除旧顶层包、API、DTO、配置、兼容垫片和对应测试。依赖：T11–T23。追溯：FR-013。验收：负向 `rg` 与编译。
+  - **删除本身在 T14/T15/T18/T19 已完成**（T24 是**验收 Task**，不是「再删一遍」）。
+    本 Task 的实际增量是：把 migration-map §6 的删除清单**逐项机器化**成负向扫描，
+    然后**修掉扫描出的真缺陷**——扫描只做「删干净了吗」，修缺陷才是交付。
+  - **① 负向扫描（脚本化，活代码范围）**：覆盖 `common/**` + 9 个服务模块 + `deployment/**`
+    （扩展名 `.java/.yml/.yaml/.xml/.properties/.sql/.sh/.js/.html/.py/.json`），
+    排除 `target/`、`logs/`、`node_modules/`、`docs/`（历史记录型文档与活文档 sweep 属 T27）。
+    24 条判据逐项输出「OK / HIT + 文件:行」。
+  - **② 真·零命中的判据（12 条）**：旧包声明 `com.payment.{channelgateway,posting,refund}`、
+    旧包 import、旧端点 `/payments?paymentNo=`、已删类
+    `LocalRefundAttemptSettlementGateway`、`ChannelCallbackRequest` —— 全部 0。
+  - **③ 逐项判定（把「HIT」分成三类）**：
+    - **真残留 ⇒ 已修（本 Task 的缺陷修正，登记在案）**：
+      1. **活代码 javadoc 以旧表名描述现状（6 处）**：`common-core/.../DyeContext.java`、
+         `common-dto/.../{PayCredential（2 处）,ChannelRefundCommand,ChannelPayCommand,
+         ChannelPayNotified,ChannelQueryCommand}.java` 里 `payment_attempts.<列>` 改为
+         `channel_orders.<列>`。**这是缺陷不是措辞**：`common-dto` 是**跨域共享契约**，
+         它写错表名会让下游按错误假设去读渠道单；且这 6 处描述的是**当前**落点
+         （「MUST 从 … 还原」「持久化渠道标识恒为 …」），不是历史叙事。
+      2. **测试夹具常量仍是旧回调路径（4 处）**：`AlipaySandboxNotifyScenarioTest`（含其
+         javadoc 的「现打通用端点」表述）、`Wechat{CallbackParse,ChannelPlugin,StubServer}Test`
+         的 `NOTIFY`/`NOTIFY_URL` 常量改为 `/callbacks/channels/{CODE}`。
+         **断言语义零变化**：这些断言一律是**自反**形态（`capturedNotifyUrl == NOTIFY_URL`、
+         `setNotifyUrl(NOTIFY)` 后回读），改常量值不改变「透传 / 透存」这一被验证命题
+         ——即属于「能靠口径选择消掉的差异」，不是放宽断言。
+      3. **运维告警描述指向旧寻址（1 处）**：`deployment/prometheus/rules/payment-alerts.yml`
+         的 ABANDONED 台账告警写 `POST /internal/*/pending-postings/{id}/replay`；
+         按 B9，payment-service 已是 `{idempotencyKey}`。改为写明 payment-service 的正确路径，
+         并注明 reconciliation/settlement 仍为 `{id}`（B9 明确限定「范围只限 payment-service」）。
+    - **历史叙事 ⇒ 保留（刻意不改）**：`RefundController`/`FactsController` 的
+      「原 X 已并入本类」javadoc、`RefundChannelConvergence`/`ChannelOrderServices` 的
+      「从 X 迁入」注释、`RefundResultProcessor` 的「改造前这里是 X」注释、
+      `ChannelCallbackSecurityTest`/`ServiceBoundaryTest` 对已删 `ChannelCallbackController`
+      的历史说明、`deployment/schema/*.sql` 的迁移脚本本体（旧表名是**迁移对象**）、
+      `03-payment-schema.sql` + `baseline/033.sql` 按旧名建表再由 rename 脚本收敛、
+      `demo/truncate-transactional.py` 新旧表名并列（清理存量卷两种形态）、
+      `schema.sql` / `demo/README.md` 的「原 payment_attempts」说明。
+      **判据**：文本描述的是**当时**的事实且明确标注了时点 ⇒ 历史记录，改它反而抹掉沿革。
+    - **正则假阳性 ⇒ 记录**：`(?<!Channel)RouteContext` 因 `ChannelRouteContext` 的
+      词尾匹配而误报；`/payments/pay`、`query-amount`、`refund-attempt`、
+      `/internal/payments/refunds`、`channel-callback`、`{id}/replay` 的多数命中落在
+      **负向断言**（`PaymentApiBoundaryTest` 正是断言「这些不得存在」）与历史叙事上。
+  - **④ 兼容垫片**：`payment-service/src` + `common/*/src` 内**除一处**（`ParsedCallback` 的
+    `@Deprecated` 兼容重载，属渠道插件 SPI 的既有形态、非本 Feature 引入）**零 `@Deprecated`**；
+    转发 / 别名层零。ADR-0084 决策 3 的「MUST NOT 创建兼容层」成立。
+  - **⑤ 登记在案（两处未动，各有明确归属）**：
+    1. **`UnknownQueueController` 未按 §6 删除清单「并入后」执行**（偏差登记）。
+       清单原文写 `UnknownQueueController（并入后）`，但：ADR-0084 决策 3 的权威端点表
+       **不含** `/internal/payments/unknown`（它是 B7 明确**保留**的运维端点，非重建 API 面）；
+       SC-009 的判据是「Controller 不依赖持久化/插件，单请求委托一个 application facade」
+       —— 本类 T19 已改为只持 `UnknownQueueQueryService` 并**满足**该判据；
+       且 B7 的验收只要求「路径保留 + 默认开启开关」。合并它需要新造一个「payment 运维 Controller」
+       去同时承载 unknown 队列与 pending-postings，属**新增设计**而非删除旧物。
+       ⇒ 判定为「§6 的括注被 ADR-0084 决策 3 的权威端点表取代」，保留现状并登记。
+    2. **`deployment/architecture-tests/ServiceBoundaryTest` 的 2 条死条目**：
+       `LEGACY_GATEWAY_TO_PAYMENT_DEPENDENCIES = "com\\.payment\\.channel\\.web\\.ChannelCallbackSignatureFilter"`
+       （该类已迁 `channel.infra`，反向依赖彻底消失）与 `FORBIDDEN_PAYMENT_LAYERS` 里的
+       `com.payment.payment.web..`（无对应包）；另有其 javadoc 里的旧类名 `RouteContext`。
+       属 **T25**（ArchUnit 门禁 + 阳性对照）。
+  - **验证**：`./mvnw -B -pl payment-service -am -o test` = **EXIT=0 / BUILD SUCCESS**，
+    非噪声 `[ERROR]` 行 0。surefire XML 口径 `payment-service` 维持
+    **79 文件 / 554 用例 / 0F / 0E / 0 skipped**（本 Task 只改注释与夹具常量值，未增删用例）。
 - [ ] T25 `deployment/architecture-tests/`：新增双域、四层、Controller、Mapper、插件目录门禁及阳性对照。依赖：T24。追溯：FR-014，INV-003/009/010。
 - [ ] T26 相关 `src/test/`：补支付、退款、ChannelOrder、回调、UNKNOWN、账本、MQ、限额与并发幂等用例。依赖：T12/T17/T18/T20。追溯：FR-002–006，INV-001–008。
 - [ ] T27 `docs/architecture/`、`docs/operations/`、`docs/specs/README.md`、Demo 文档：同步 L0 与运行文档。依赖：T21–T24。追溯：FR-015。验收：docs lint/链接检查。

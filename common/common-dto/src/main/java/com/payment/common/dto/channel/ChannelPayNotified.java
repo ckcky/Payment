@@ -20,7 +20,7 @@ import java.time.Instant;
  * <h3>{@code channelNo} 为什么可空（spec 037 / T5 修订）</h3>
  * <p>入向通知的<b>寻址键</b>是 {@code paymentNo}——渠道只会给商户订单号，它不认识平台侧的
  * 网关单号。网关单号（{@code CH}+雪花）是<b>平台侧</b>标识，权威值在
- * {@code payment_attempts.channel_no}；回调这一刻反查它，只是为了填一个下游不消费的字段，
+ * {@code channel_orders.channel_no}；回调这一刻反查它，只是为了填一个下游不消费的字段，
  * 却要多一次未必成功的读库。故入向契约上该字段可空，<b>出向契约</b>
  * （{@link ChannelPayCommand} 等）仍强制必填。{@code channelCode} 才是入向必需的路由身份（FR-006）。</p>
  *

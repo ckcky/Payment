@@ -119,5 +119,6 @@ class PaymentRefundServiceTest {
                 .isEqualTo(ErrorCodes.STATE_TRANSITION_VIOLATION);
     }
 
-    // 退款尝试收敛（fix）的单元测试见 RefundAttemptSettlementServiceTest。
+    // 退款渠道单收敛（spec 041 / T18 起归位渠道域）的单元测试见
+    // com.payment.channel.application.RefundChannelConvergenceTest。
 }

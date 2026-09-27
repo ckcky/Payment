@@ -12,11 +12,11 @@ import java.util.Objects;
  *
  * <h3>安全约束（INV-2，硬约束）</h3>
  * <ul>
- *   <li>{@code payload} <b>MUST NOT 入库</b>（{@code payment_attempts} 不新增凭证列）；</li>
+ *   <li>{@code payload} <b>MUST NOT 入库</b>（{@code channel_orders} 不新增凭证列）；</li>
  *   <li><b>MUST NOT</b> 进 git（禁止写进测试夹具或文档示例）；</li>
  *   <li><b>MUST NOT</b> 进明文日志（禁止打印完整凭证）。</li>
  * </ul>
- * 持久化渠道标识恒为 {@code payment_attempts.channel_reference}。
+ * 持久化渠道标识恒为 {@code channel_orders.channel_reference}。
  *
  * <h3>为何 {@link Kind#REDIRECT_URL} 与 {@link Kind#H5_URL} 刻意不合并</h3>
  * 二者下游<b>消费方式不同</b>：{@code REDIRECT_URL} 是「浏览器 302 跳转」，

@@ -8,9 +8,10 @@ import com.payment.channel.domain.ChannelOrderRepository;
  *
  * <h3>为什么需要它</h3>
  * <p>改造前，单测与兼容构造只持有一个仓储对象（内存桩），而渠道单的写入口端口
- * 是后来（Feature 028）才从 payment 层划到渠道层的。为让既有测试
- * {@code new RefundAttemptSettlementService(repository)} 这类调用零改动，
- * 需要一条「把仓储当写入口用」的桥：内存桩
+ * 是后来（Feature 028）才从 payment 层划到渠道层的。为让既有测试（改造前形如
+ * {@code new RefundAttemptSettlementService(repository)}，spec 041 / T18 起收敛入口
+ * 已迁为 {@code RefundChannelConvergence} / {@code ChannelGateway#convergeRefundChannel}）
+ * 这类调用零改动，需要一条「把仓储当写入口用」的桥：内存桩
  * （{@code InMemoryChannelOrderRepository}）本就<b>同时实现</b>
  * {@link ChannelOrderRepository} 与 {@link ChannelOrderService}，故直接取回即可。</p>
  *
