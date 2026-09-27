@@ -49,3 +49,7 @@ payment-platform-*.tar.gz.sha256
 deployment/demo/traffic-gen.jsonl
 deployment/demo/traffic-gen.pid
 deployment/demo/traffic-gen.stats
+
+# Python 字节码缓存（deployment/tools 与 demo 下的 .py 直接运行会产生）
+__pycache__/
+*.pyc
