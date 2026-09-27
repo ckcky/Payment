@@ -170,6 +170,31 @@ public interface ChannelOrderService {
      */
     ChannelOrder converge(Long orderId, ChannelResult result, int retries);
 
+    /**
+     * 收敛的<b>完整形态</b>（spec 041 / T16+T20）：按渠道单<b>业务单号</b>载入 → 落重试轮次 →
+     * 收敛 → 落库，全部在渠道侧一个事务内完成。
+     *
+     * <p><b>为什么要有业务单号口径的重载</b>：{@code payments} 表已不再持有
+     * {@code channel_orders.id}（跨域标识一律业务单号，ADR-0063），payment 侧手上只有
+     * {@code channelNo}。若 payment 为了收敛而反查数值 id，等于把「数值主键跨域」这条
+     * 刚关掉的口子重新打开。</p>
+     *
+     * <p>与 {@link #converge(Long, ChannelResult, int)} 语义逐字相同（载入 → 记轮次 → 收敛 → 落库），
+     * 只是载入键不同。</p>
+     *
+     * @param channelNo 渠道网关业务单号（{@code CH}+雪花）
+     * @param retries   本次渠道调用实际发生的重试轮次（ADR-0013 修订：重试不落库，最终一次性写入）
+     * @return 已落库的渠道单
+     */
+    ChannelOrder converge(String channelNo, ChannelResult result, int retries);
+
+    /**
+     * 按渠道单<b>业务单号</b>取回持久态；不存在即抛 {@code NOT_FOUND}。
+     *
+     * <p>与 {@link #require(Long)} 同构，载入键为业务单号（ADR-0063）。</p>
+     */
+    ChannelOrder requireByChannelNo(String channelNo);
+
     /** 把 attempt 标记为 UNKNOWN（超时/无响应）。 */
     ChannelOrder markUnknown(ChannelOrder attempt, String reason);
 

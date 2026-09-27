@@ -46,18 +46,22 @@ class PaymentResultPortTest {
     private PaymentTestStack stack;
     private RecordingObservability obs;
     private DefaultPaymentResultPort port;
+    /** spec 041 / T16+T20：支付单记的渠道单**业务单号**（先造渠道单、再据此重建支付单）。 */
+    private String channelNo;
 
     @BeforeEach
     void setUp() {
         stack = new PaymentTestStack();
         obs = new RecordingObservability();
 
-        stack.payments.save(Payment.rehydrate(1L, PAYMENT_NO, "TX-1", "ORDER-1", "user-1",
-                10_00L, "CNY", "idem-1", PaymentStatus.PROCESSING, 10L, null, 0, null, 0, 1, "M001"));
-        stack.attempts.save(ChannelOrder.rehydrate(10L, PAYMENT_NO, "ALIPAY", 0,
+        ChannelOrder order = stack.attempts.save(ChannelOrder.rehydrate(10L, PAYMENT_NO, "ALIPAY", 0,
                 Instant.now().minusSeconds(60), null, null, ChannelOrderStatus.ACCEPTED,
                 null, null, 1, "PAYMENT", 10_00L, "CNY",
                 Map.of(ChannelOrder.CHANNEL_MODE_KEY, "SANDBOX")));
+        channelNo = order.getChannelNo();
+        stack.payments.save(Payment.rehydrate(1L, PAYMENT_NO, "TX-1", "ORDER-1", "user-1",
+                10_00L, "CNY", "idem-1", PaymentStatus.PROCESSING, channelNo,
+                null, 0, null, 0, 1, "M001"));
 
         // 退款侧协作者置 null：本类只验支付回调路径（退款路径由既有退款单测覆盖）
         port = new DefaultPaymentResultPort(stack.callback, null,
@@ -137,7 +141,7 @@ class PaymentResultPortTest {
     @DisplayName("FR-011：币种不符 ⇒ 拒绝并计入 currency 维度")
     void currencyMismatchIsRejected() {
         stack.payments.save(Payment.rehydrate(1L, PAYMENT_NO, "TX-1", "ORDER-1", "user-1",
-                10_00L, "USD", "idem-1", PaymentStatus.PROCESSING, 10L, null, 0, null, 0, 1, "M001"));
+                10_00L, "USD", "idem-1", PaymentStatus.PROCESSING, channelNo, null, 0, null, 0, 1, "M001"));
 
         PayNotifyOutcome outcome = port.onChannelPayResult(
                 notified(ChannelPayStatus.SUCCESS, "ch-1", 10_00L, "CNY"));

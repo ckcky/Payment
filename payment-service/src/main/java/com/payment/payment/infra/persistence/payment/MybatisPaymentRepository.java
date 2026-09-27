@@ -113,7 +113,7 @@ public class MybatisPaymentRepository implements PaymentRepository {
         return Payment.rehydrate(entity.getId(), entity.getPaymentNo(), entity.getTransactionId(), entity.getOrderNo(),
                 entity.getUserId(), entity.getAmountMinor(), entity.getCurrencyCode(),
                 entity.getIdempotencyKey(), PaymentStatus.valueOf(entity.getStatus()),
-                entity.getCurrentAttemptId(), entity.getFailureReason(),
+                entity.getCurrentChannelNo(), entity.getFailureReason(),
                 entity.getQueryAttempts() != null ? entity.getQueryAttempts() : 0,
                 entity.getEnteredUnknownAt(), entity.getVersion(),
                 entity.getAttemptSeq(), entity.getMerchantId());
@@ -131,7 +131,7 @@ public class MybatisPaymentRepository implements PaymentRepository {
         entity.setCurrencyCode(payment.getCurrencyCode());
         entity.setIdempotencyKey(payment.getIdempotencyKey());
         entity.setStatus(payment.getStatus().name());
-        entity.setCurrentAttemptId(payment.getCurrentAttemptId());
+        entity.setCurrentChannelNo(payment.getCurrentChannelNo());
         entity.setFailureReason(payment.getFailureReason());
         entity.setQueryAttempts(payment.getQueryAttempts());
         entity.setEnteredUnknownAt(payment.getEnteredUnknownAt());

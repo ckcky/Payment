@@ -22,9 +22,11 @@ import org.springframework.web.bind.annotation.RestController;
  * 不得在此做业务判断、不得直连仓储、不得组合多个服务调用。
  *
  * <h3>为什么单独开这个端点</h3>
- * <p>渠道单是渠道域自己的聚合，以前只能从 payment 侧间接看到（{@code payments.current_attempt_id}
- * 反查自增主键）。排障「这笔钱到底在渠道侧是什么状态」必须能按
- * {@code channelNo} 直查——那是渠道域对外的业务身份（ADR-0063）。</p>
+ * <p>渠道单是渠道域自己的聚合，以前只能从 payment 侧间接看到（先读 {@code payments}
+ * 里记的渠道单句柄，再反查渠道域）。排障「这笔钱到底在渠道侧是什么状态」必须能按
+ * {@code channelNo} 直查——那是渠道域对外的业务身份（ADR-0063）。
+ * <b>spec 041 / T16+T20</b>：{@code payments} 记的那个句柄也已由自增主键换成业务单号
+ * {@code channel_no}，数值主键不再跨域。</p>
  *
  * <p><b>只读</b>：渠道单的状态迁移只由渠道交互与收敛路径驱动，本端点不提供任何写操作。</p>
  */

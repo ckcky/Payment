@@ -28,9 +28,14 @@ class TimeoutScanTest {
         final InMemoryChannelOrderRepository attempts = new InMemoryChannelOrderRepository();
     }
 
-    private Payment processingPayment(long pid, long aid) {
+    /**
+     * spec 041 / T16+T20：支付单记的是渠道单**业务单号**（{@code CH}+雪花），不再是
+     * {@code channel_orders.id}。故入参由 attempt id 改为 {@code channelNo}，
+     * 调用方先造渠道单、再取它的 channelNo 重建支付单。
+     */
+    private Payment processingPayment(long pid, String channelNo) {
         return Payment.rehydrate(pid, "PM-" + pid, "txn-" + pid, "order-" + pid, "user-1",
-                100, "CNY", "idem-" + pid, PaymentStatus.PROCESSING, aid, null, 0, null, 0, 1, "M001");
+                100, "CNY", "idem-" + pid, PaymentStatus.PROCESSING, channelNo, null, 0, null, 0, 1, "M001");
     }
 
     private ChannelOrder attempt(long aid, long pid, Instant requestedAt) {
@@ -43,9 +48,8 @@ class TimeoutScanTest {
         ReliabilityConfig cfg = new ReliabilityConfig();
         cfg.setTimeout(Duration.ofSeconds(30));
         TimeoutScannerHarness h = new TimeoutScannerHarness();
-        Payment p = processingPayment(1L, 10L);
-        h.payments.save(p);
-        h.attempts.save(attempt(10L, 1L, Instant.now().minusSeconds(120)));
+        ChannelOrder order = h.attempts.save(attempt(10L, 1L, Instant.now().minusSeconds(120)));
+        h.payments.save(processingPayment(1L, order.getChannelNo()));
 
         int n = scanner(h, cfg).scan(Instant.now());
 
@@ -60,9 +64,8 @@ class TimeoutScanTest {
         ReliabilityConfig cfg = new ReliabilityConfig();
         cfg.setTimeout(Duration.ofSeconds(30));
         TimeoutScannerHarness h = new TimeoutScannerHarness();
-        Payment p = processingPayment(3L, 30L);
-        h.payments.save(p);
-        h.attempts.save(attempt(30L, 3L, Instant.now().minusSeconds(5)));
+        ChannelOrder order = h.attempts.save(attempt(30L, 3L, Instant.now().minusSeconds(5)));
+        h.payments.save(processingPayment(3L, order.getChannelNo()));
 
         int n = scanner(h, cfg).scan(Instant.now());
 
@@ -75,10 +78,9 @@ class TimeoutScanTest {
         ReliabilityConfig cfg = new ReliabilityConfig();
         cfg.setTimeout(Duration.ofSeconds(30));
         TimeoutScannerHarness h = new TimeoutScannerHarness();
-        Payment p = Payment.rehydrate(2L, "PM-2", "txn-2", "order-2", "user-1",
-                100, "CNY", "idem-2", PaymentStatus.SUCCEEDED, 20L, null, 0, null, 0, 1, "M001");
-        h.payments.save(p);
-        h.attempts.save(attempt(20L, 2L, Instant.now().minusSeconds(120)));
+        ChannelOrder order = h.attempts.save(attempt(20L, 2L, Instant.now().minusSeconds(120)));
+        h.payments.save(Payment.rehydrate(2L, "PM-2", "txn-2", "order-2", "user-1",
+                100, "CNY", "idem-2", PaymentStatus.SUCCEEDED, order.getChannelNo(), null, 0, null, 0, 1, "M001"));
 
         int n = scanner(h, cfg).scan(Instant.now());
 
@@ -91,9 +93,8 @@ class TimeoutScanTest {
         ReliabilityConfig cfg = new ReliabilityConfig();
         cfg.setTimeout(Duration.ofSeconds(30));
         TimeoutScannerHarness h = new TimeoutScannerHarness();
-        Payment p = processingPayment(4L, 40L);
-        h.payments.save(p);
-        h.attempts.save(attempt(40L, 4L, Instant.now().minusSeconds(120)));
+        ChannelOrder order = h.attempts.save(attempt(40L, 4L, Instant.now().minusSeconds(120)));
+        h.payments.save(processingPayment(4L, order.getChannelNo()));
 
         int first = scanner(h, cfg).scan(Instant.now());
         int second = scanner(h, cfg).scan(Instant.now());

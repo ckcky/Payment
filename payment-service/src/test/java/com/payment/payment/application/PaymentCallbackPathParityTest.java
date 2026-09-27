@@ -126,12 +126,16 @@ class PaymentCallbackPathParityTest {
 
     /** 每段测试前重置成同一张 PROCESSING 单（两条路径从同一状态出发才谈得上可比）。 */
     private void resetPayment() {
-        payments.save(Payment.rehydrate(1L, PAYMENT_NO, "TX-1", "ORDER-1", "user-1",
-                10_00L, "CNY", "idem-1", PaymentStatus.PROCESSING, 10L, null, 0, null, 0, 1, "M001"));
-        attempts.save(ChannelOrder.rehydrate(10L, PAYMENT_NO, "ALIPAY", 0,
+        // spec 041 / T16+T20：payment 记的是渠道单**业务单号**（CH+雪花），不再是 channel_orders.id。
+        // 故先造渠道单、取它的 channelNo，再据此重建支付单——两者必须指向同一条渠道交互，
+        // 否则回调/收敛路径会因「找不到渠道单」而静默不动。
+        ChannelOrder order = attempts.save(ChannelOrder.rehydrate(10L, PAYMENT_NO, "ALIPAY", 0,
                 Instant.now().minusSeconds(60), null, null, ChannelOrderStatus.ACCEPTED,
                 null, null, 1, "PAYMENT", 10_00L, "CNY",
                 Map.of(ChannelOrder.CHANNEL_MODE_KEY, "SANDBOX")));
+        payments.save(Payment.rehydrate(1L, PAYMENT_NO, "TX-1", "ORDER-1", "user-1",
+                10_00L, "CNY", "idem-1", PaymentStatus.PROCESSING, order.getChannelNo(),
+                null, 0, null, 0, 1, "M001"));
     }
 
     private PaymentStatus status() {

@@ -73,7 +73,7 @@ class PaymentMqHandlersTest {
     @DisplayName("T49 已 SUCCEEDED 的支付单不被关闭（钱已收，surplus 归 order 处置，INV-1）")
     void onOrderCancelledDoesNotCloseSucceeded() {
         Payment p = pendingPayment();
-        p.start(1L);          // PENDING → PROCESSING
+        p.start("CH-MQ-1");   // PENDING → PROCESSING
         assertThat(p.succeed()).isTrue();
         when(paymentRepository.findByOrderNo("ORD-1")).thenReturn(List.of(p));
 
@@ -110,7 +110,7 @@ class PaymentMqHandlersTest {
     @DisplayName("T31 payment.succeeded checker：SUCCEEDED → COMMIT")
     void paymentSucceededCheckerCommitsWhenSucceeded() {
         Payment p = pendingPayment();
-        p.start(1L);
+        p.start("CH-MQ-1");
         p.succeed();
         when(paymentRepository.findByPaymentNo(p.getPaymentNo())).thenReturn(Optional.of(p));
 

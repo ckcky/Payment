@@ -27,7 +27,7 @@ class PaymentFactsServiceTest {
                 succeeded.getAmountMinor(), succeeded.getCurrencyCode());
         attempt = attempts.save(attempt);
         attempt.accept("channel-ref-1");
-        succeeded.start(attempt.getId());
+        succeeded.start(attempt.getChannelNo());
         succeeded.succeed();
         payments.save(succeeded);
         attempts.save(attempt);
@@ -37,7 +37,7 @@ class PaymentFactsServiceTest {
         ChannelOrder failedAttempt = new ChannelOrder(failed.getPaymentNo(), "mock", 0,
                 failed.getAmountMinor(), failed.getCurrencyCode());
         failedAttempt = attempts.save(failedAttempt);
-        failed.start(failedAttempt.getId());
+        failed.start(failedAttempt.getChannelNo());
         failed.fail("declined");
         payments.save(failed);
 

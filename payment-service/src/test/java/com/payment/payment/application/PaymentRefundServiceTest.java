@@ -34,7 +34,7 @@ class PaymentRefundServiceTest {
 
     private Payment succeededPayment() {
         Payment payment = new Payment("txn-1", "order-1", "user-1", 100, "CNY", "idem-1");
-        payment.start(1L);
+        payment.start("CH-REF-1");
         payment.succeed();
         Payment saved = repository.save(payment);
         // Feature 028 / FR-005 / INV-6：退款渠道取自被退支付单的**生效支付渠道**记录

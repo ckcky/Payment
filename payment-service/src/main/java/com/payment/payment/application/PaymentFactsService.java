@@ -64,9 +64,10 @@ public class PaymentFactsService {
     }
 
     private PaymentFactResponse toFact(Payment p) {
-        String channelReference = p.getCurrentAttemptId() == null
+        // spec 041 / T16+T20：按渠道单**业务单号**取渠道引用（payments 不再持有 channel_orders.id）。
+        String channelReference = p.getCurrentChannelNo() == null
                 ? null
-                : attemptRepository.findById(p.getCurrentAttemptId())
+                : attemptRepository.findByChannelNo(p.getCurrentChannelNo())
                         .map(attempt -> attempt.getChannelReference())
                         .orElse(null);
         return new PaymentFactResponse(p.getPaymentNo(), channelReference, p.getAmountMinor(),

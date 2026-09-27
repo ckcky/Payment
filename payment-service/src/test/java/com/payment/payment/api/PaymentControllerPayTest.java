@@ -27,7 +27,7 @@ class PaymentControllerPayTest {
 
     private static Payment processingPayment(long id) {
         return Payment.rehydrate(id, "PM-test", "txn-1", "order-9", "user-1", 9900, "CNY",
-                "idem-pay-url-1", PaymentStatus.PROCESSING, 1L, null, 0, null, 0, 1, "M001");
+                "idem-pay-url-1", PaymentStatus.PROCESSING, "CH-test-1", null, 0, null, 0, 1, "M001");
     }
 
     private static CreatePaymentRequest request(String channelCode) {

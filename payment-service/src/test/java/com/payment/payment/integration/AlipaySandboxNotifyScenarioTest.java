@@ -136,12 +136,14 @@ class AlipaySandboxNotifyScenarioTest {
         attempts = stack.attempts;
 
         // ① 建单：payment=PROCESSING，attempt 已 stamp SANDBOX
-        payments.save(Payment.rehydrate(1L, PAYMENT_NO, "TX-1", "ORDER-1", "user-1",
-                10_00L, "CNY", "idem-1", PaymentStatus.PROCESSING, 10L, null, 0, null, 0, 1, "M001"));
-        attempts.save(ChannelOrder.rehydrate(10L, PAYMENT_NO, "ALIPAY", 0,
+        // spec 041 / T16+T20：支付单记的是渠道单**业务单号**（先造渠道单、再据此重建支付单）。
+        ChannelOrder order = attempts.save(ChannelOrder.rehydrate(10L, PAYMENT_NO, "ALIPAY", 0,
                 Instant.now().minusSeconds(60), null, null, ChannelOrderStatus.ACCEPTED,
                 null, null, 1, "PAYMENT", 10_00L, "CNY",
                 Map.of(ChannelOrder.CHANNEL_MODE_KEY, "SANDBOX")));
+        payments.save(Payment.rehydrate(1L, PAYMENT_NO, "TX-1", "ORDER-1", "user-1",
+                10_00L, "CNY", "idem-1", PaymentStatus.PROCESSING, order.getChannelNo(),
+                null, 0, null, 0, 1, "M001"));
 
         gateway = new ScriptedGateway();
         adapter = new AlipayChannelAdapter(

@@ -117,7 +117,7 @@ public final class RefundTestStack {
     /** 便捷：构造一笔成功支付事实（供 RefundFactsService 等测试使用）。 */
     public static Payment payment(String paymentNo) {
         Payment payment = new Payment("TXN-" + paymentNo, "order-1", "user-1", 1000L, "CNY", "idem-" + paymentNo);
-        payment.start(1L);
+        payment.start("CH-REF-1");
         payment.succeed();
         return payment;
     }

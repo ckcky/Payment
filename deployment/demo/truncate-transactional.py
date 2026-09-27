@@ -28,7 +28,11 @@ plan = {
     'catalog': ['products', 'skus'],
     'order': ['order_items', 'orders', 'transactions'],
     'payment': [
-        'payment_attempts', 'payments',
+        # spec 041：渠道单表已由 payment_attempts 正名为 channel_orders（041-channel-orders-rename.sql）。
+        # 两个名字都列：reset.sh 跑完增量后只会有 channel_orders，但**表改名时清单必须同时含旧名**
+        # ——老数据卷可能残留旧名空表（skill `payment-schema-change-verify` §4.7 的实测教训）。
+        # 缺表由下方 try/except 跳过并打印，不会报错。
+        'channel_orders', 'payment_attempts', 'payments',
         'refunds', 'refund_items', 'refund_intake_locks', 'refund_post_process_attempts',
     ],
     'fulfillment': ['fulfillments'],

@@ -1,5 +1,6 @@
 package com.payment.payment.infra.persistence.payment;
 
+import com.baomidou.mybatisplus.annotation.TableField;
 import com.baomidou.mybatisplus.annotation.TableName;
 import com.payment.common.mybatis.BaseEntity;
 import java.time.Instant;
@@ -26,7 +27,18 @@ public class PaymentEntity extends BaseEntity {
     private int attemptSeq = 1;
     /** 支付状态机枚举名（状态机逻辑在领域层，持久化只存枚举名）。 */
     private String status;
-    private Long currentAttemptId;
+    /**
+     * 当前渠道单的<b>业务单号</b>（{@code CH}+雪花，落库列 {@code payments.channel_no}）。
+     *
+     * <p><b>spec 041 / T16+T20</b>：原为 {@code Long currentAttemptId}——{@code channel_orders.id}
+     * 这个数据库自增数值主键。跨域标识一律业务单号（ADR-0063），把自增主键写进 {@code payments}
+     * 即违规。未开单时为 {@code null}。</p>
+     *
+     * <p>列名显式声明为 {@code channel_no}：字段名 {@code currentChannelNo} 按驼峰推导会得到
+     * {@code current_channel_no}，与实际列名不符——那种错只在真库/内存库执行 SQL 时才暴露。</p>
+     */
+    @TableField("channel_no")
+    private String currentChannelNo;
     private String failureReason;
     /** UNKNOWN 主动查询累计次数（spec US2 / ADR-0003）。 */
     private Integer queryAttempts;
@@ -113,12 +125,12 @@ public class PaymentEntity extends BaseEntity {
         this.status = status;
     }
 
-    public Long getCurrentAttemptId() {
-        return currentAttemptId;
+    public String getCurrentChannelNo() {
+        return currentChannelNo;
     }
 
-    public void setCurrentAttemptId(Long currentAttemptId) {
-        this.currentAttemptId = currentAttemptId;
+    public void setCurrentChannelNo(String currentChannelNo) {
+        this.currentChannelNo = currentChannelNo;
     }
 
     public String getFailureReason() {

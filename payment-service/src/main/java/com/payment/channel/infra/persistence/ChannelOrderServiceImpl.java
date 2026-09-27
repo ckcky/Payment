@@ -143,6 +143,28 @@ public class ChannelOrderServiceImpl implements ChannelOrderService {
         return orderRepository.save(order);
     }
 
+    /**
+     * 收敛（spec 041 / T16+T20，业务单号口径）：与 {@link #converge(Long, ChannelResult, int)}
+     * 语义逐字相同，只是载入键为 {@code channelNo}——{@code payments} 已不再持有
+     * {@code channel_orders.id}（ADR-0063）。
+     */
+    @Override
+    @Transactional
+    public ChannelOrder converge(String channelNo, ChannelResult result, int retries) {
+        ChannelOrder order = requireByChannelNo(channelNo);
+        for (int i = 0; i < retries; i++) {
+            order.recordRetry();
+        }
+        converge(order, result);
+        return orderRepository.save(order);
+    }
+
+    @Override
+    public ChannelOrder requireByChannelNo(String channelNo) {
+        return orderRepository.findByChannelNo(channelNo)
+                .orElseThrow(() -> BizException.of(ErrorCodes.NOT_FOUND, "channel order not found: " + channelNo));
+    }
+
     @Override
     @Transactional
     public ChannelOrder markUnknown(ChannelOrder order, String reason) {

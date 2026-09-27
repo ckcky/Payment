@@ -182,7 +182,7 @@ class PaymentRetryTest {
         assertThat(payment.getStatus()).isEqualTo(PaymentStatus.SUCCEEDED);
         assertThat(channel.chargeCalls).isEqualTo(2);
         // 重试期间不落库；收敛后重试次数随本次写入一并落库（ADR-0013）
-        assertThat(attempts.findById(payment.getCurrentAttemptId()).orElseThrow().getRetryCount())
+        assertThat(attempts.findByChannelNo(payment.getCurrentChannelNo()).orElseThrow().getRetryCount())
                 .isEqualTo(1);
         // 同一 attempt 重放：支付成功只推进一次下游，绝不重复履约（ADR-0014 / 最多一次）
         assertThat(order.succeededRequests).hasSize(1);

@@ -167,13 +167,13 @@ public class PaymentApplicationService {
         metrics.counter("payment.initiated", 1.0, "module", MODULE);
 
         // 3 开渠道单（渠道侧事务）并关联回支付单
-        Long channelOrderId = openChannelOrder(pending.payment(), routedChannelCode);
+        String channelNo = openChannelOrder(pending.payment(), routedChannelCode);
 
         // 4 调用下游：渠道扣款（事务之外，通信失败内联退避重放）
         PaymentRetryService.RetryOutcome outcome = chargeChannel(pending.payment(), command, routedChannelCode);
 
         // 5 处理返回结果：渠道单先收敛（渠道侧事务），再推进支付单（payment 侧事务）
-        return applyChannelResult(pending.payment(), routedChannelCode, channelOrderId, outcome);
+        return applyChannelResult(pending.payment(), routedChannelCode, channelNo, outcome);
     }
 
     /**
@@ -185,12 +185,18 @@ public class PaymentApplicationService {
      *
      * <p><b>事务（spec 041 / D2）</b>：开单是渠道侧独立事务，关联是 payment 侧独立事务。
      * 开单失败 ⇒ 支付单停在 {@code PENDING}，由主动查询 / 超时扫描兜底，不伪造渠道事实。</p>
+     *
+     * <p><b>spec 041 / T16+T20</b>：关联回支付单的是渠道单的<b>业务单号</b>（{@code CH}+雪花），
+     * 不再是 {@code channel_orders.id} 数值主键——{@code payments} 表因此不再持有跨域数值 ID
+     * （ADR-0063）。</p>
+     *
+     * @return 渠道网关业务单号（{@code CH}+雪花），后续收敛与幂等回放都用它寻址
      */
-    private Long openChannelOrder(Payment payment, String channelCode) {
+    private String openChannelOrder(Payment payment, String channelCode) {
         ChannelOrder order = channelOrderService.openChannelOrder(
                 payment.getPaymentNo(), channelCode, payment.getAmountMinor(), payment.getCurrencyCode());
-        paymentPersistence.attachChannelOrder(payment.getId(), order.getId());
-        return order.getId();
+        paymentPersistence.attachChannelOrder(payment.getId(), order.getChannelNo());
+        return order.getChannelNo();
     }
 
     /**
@@ -232,7 +238,7 @@ public class PaymentApplicationService {
     }
 
     /** 步骤 4：应用渠道返回结果（凭证 / 终态两条分支），步骤 5 在此一并返回。 */
-    private PayResult applyChannelResult(Payment payment, String channelCode, Long channelOrderId,
+    private PayResult applyChannelResult(Payment payment, String channelCode, String channelNo,
                                          PaymentRetryService.RetryOutcome outcome) {
         ChannelResult result = outcome.result();
 
@@ -249,7 +255,8 @@ public class PaymentApplicationService {
 
         // 步骤 4a：渠道单先在**渠道侧**收敛（渠道事实先成形），再推进支付单——
         // 顺序不可颠倒：payment 的终态要反映一条已经成形的渠道事实，不是一条还在猜的。
-        channelOrderService.converge(channelOrderId, result, outcome.retries());
+        // 寻址键是渠道单业务单号（spec 041 / T16+T20），不是数值主键。
+        channelOrderService.converge(channelNo, result, outcome.retries());
 
         // 步骤 4b：渠道结果应用到支付单并落库（payment 侧独立短事务）
         PaymentPersistence.AppliedPayment applied = paymentPersistence.applyAndPersist(payment.getId(), result);

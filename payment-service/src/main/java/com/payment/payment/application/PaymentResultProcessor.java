@@ -150,7 +150,8 @@ public class PaymentResultProcessor {
         // 顺序不变：渠道事实先成形，payment 终态再反映它（plan §B4 风险点）。
         // retries=0：回调路径没有「请求内重试轮次」这回事（重试只发生在同步 charge 路径）。
         // 返回收敛后的渠道单：后续记账要用的渠道码就在它上面（回调报文不带渠道码）。
-        ChannelOrder channelOrder = channelOrderService.converge(payment.getCurrentAttemptId(), result, 0);
+        // 寻址键是渠道单**业务单号**（spec 041 / T16+T20）——payments 已不再持有 channel_orders.id。
+        ChannelOrder channelOrder = channelOrderService.converge(payment.getCurrentChannelNo(), result, 0);
         boolean changed = PaymentResultApplier.applyPayment(payment, result);
         paymentRepository.save(payment);
         // spec 034 §6.3 / T18（C-23）：CLOSED 上的渠道迟到成功——终态吸收不变（Payment 不复活，

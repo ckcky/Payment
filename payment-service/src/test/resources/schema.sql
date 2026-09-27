@@ -13,7 +13,9 @@ CREATE TABLE payments (
     currency_code VARCHAR(8) NOT NULL,
     attempt_seq INT NOT NULL DEFAULT 1,
     status VARCHAR(32) NOT NULL,
-    current_attempt_id BIGINT,
+    -- spec 041 / T16+T20：当前渠道单业务单号（CH+雪花），取代原 current_attempt_id 数值主键。
+    -- 与 deployment/schema/03-payment-schema.sql 手工同步（H2 镜像不会自动同步）。
+    channel_no VARCHAR(32) NULL,
     failure_reason VARCHAR(255),
     query_attempts INT NOT NULL DEFAULT 0,
     entered_unknown_at TIMESTAMP NULL,

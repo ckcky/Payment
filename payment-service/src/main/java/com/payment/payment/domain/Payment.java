@@ -36,7 +36,16 @@ public class Payment {
     /** 同一交易内的支付尝试序号（1 起）：一交易多支付单时区分各支付单，并参与幂等键（Feature 015）。 */
     private int attemptSeq = 1;
     private PaymentStatus status = PaymentStatus.PENDING;
-    private Long currentAttemptId;
+    /**
+     * 当前渠道单的<b>业务单号</b>（{@code CH}+雪花，spec 037 / FR-001）。
+     *
+     * <p><b>spec 041 / T16+T20</b>：原为 {@code Long currentAttemptId}——{@code channel_orders.id}
+     * 这个数据库自增<b>数值主键</b>。它跨出了 payment 域（写进 {@code payments} 表，
+     * 又被 payment 侧当成「当前渠道单」的句柄去反查渠道域），违反 ADR-0063
+     * 「跨系统标识一律业务单号，禁止数值 ID」。改为业务单号后，payment 记的是渠道域
+     * 自己声明的对外身份，两个库的自增值不再是隐式契约。</p>
+     */
+    private String currentChannelNo;
     private String failureReason;
     /** UNKNOWN 主动查询累计次数（spec US2 / ADR-0003），达上限停止自动查询转人工/对账。 */
     private int queryAttempts;
@@ -62,7 +71,7 @@ public class Payment {
      */
     public static Payment rehydrate(Long id, String paymentNo, String transactionId, String orderNo, String userId,
                                     long amountMinor, String currencyCode, String idempotencyKey,
-                                    PaymentStatus status, Long currentAttemptId, String failureReason,
+                                    PaymentStatus status, String currentChannelNo, String failureReason,
                                     int queryAttempts, Instant enteredUnknownAt, Integer version, int attemptSeq,
                                     String merchantId) {
         Payment payment = new Payment(transactionId, orderNo, userId, amountMinor, currencyCode, idempotencyKey);
@@ -70,7 +79,7 @@ public class Payment {
         payment.paymentNo = paymentNo;
         payment.merchantId = merchantId;
         payment.status = status;
-        payment.currentAttemptId = currentAttemptId;
+        payment.currentChannelNo = currentChannelNo;
         payment.failureReason = failureReason;
         payment.queryAttempts = queryAttempts;
         payment.enteredUnknownAt = enteredUnknownAt;
@@ -81,10 +90,15 @@ public class Payment {
 
     // ---- 状态机（唯一状态变更入口）----
 
-    /** PENDING → PROCESSING，记录当前尝试。 */
-    public void start(Long attemptId) {
+    /**
+     * PENDING → PROCESSING，记录当前渠道单（spec 041：记<b>业务单号</b>，不再记数值主键）。
+     *
+     * <p>状态机语义不变：仍只允许从 {@code PENDING} 出发，仍由这一步把支付单推进到
+     * {@code PROCESSING}——变的只是「指向渠道单」用的标识类型（ADR-0063）。</p>
+     */
+    public void start(String channelNo) {
         requireStatus(PaymentStatus.PENDING, "start");
-        this.currentAttemptId = Objects.requireNonNull(attemptId, "attemptId");
+        this.currentChannelNo = Objects.requireNonNull(channelNo, "channelNo");
         this.status = PaymentStatus.PROCESSING;
     }
 
@@ -234,8 +248,9 @@ public class Payment {
         return status;
     }
 
-    public Long getCurrentAttemptId() {
-        return currentAttemptId;
+    /** 当前渠道单业务单号（{@code CH}+雪花）；未开单时为 {@code null}。 */
+    public String getCurrentChannelNo() {
+        return currentChannelNo;
     }
 
     public String getFailureReason() {

@@ -46,9 +46,9 @@ ON DUPLICATE KEY UPDATE channel_no = VALUES(channel_no), channel_reference = VAL
 
 INSERT INTO payment.payments
     (payment_no, transaction_id, order_no, user_id, merchant_id, amount_minor, currency_code, idempotency_key,
-     attempt_seq, status, current_attempt_id, created_at, updated_at, created_by, updated_by, version)
+     attempt_seq, status, channel_no, created_at, updated_at, created_by, updated_by, version)
 SELECT t.payment_no, t.txn, t.order_no, 'audit-user', '1', t.amount, 'CNY', t.idem, 1, 'SUCCEEDED',
-       (SELECT id FROM payment.channel_orders a WHERE a.channel_reference = t.chan_ref),
+       (SELECT a.channel_no FROM payment.channel_orders a WHERE a.channel_reference = t.chan_ref),
        '2026-08-31 10:00:00', '2026-08-31 10:00:05', 'audit-fixture', 'audit-fixture', 1
 FROM (
     SELECT 'PM-AUD-0001' AS payment_no, 'TXN-AUD-0001' AS txn, 'OR-AUD-0001' AS order_no,

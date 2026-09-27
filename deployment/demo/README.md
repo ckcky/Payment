@@ -123,8 +123,9 @@ bash deployment/demo/stop-stack.sh
   容器模式已在 `docker-compose.yml` 设 `SPRING_PROFILES_ACTIVE: demo`；宿主模式经 `start-demo.sh` 同值传递。
 - 该端点是**纯内存覆盖，重启即回到配置值**；`demo/reset.sh` 只重建数据库、不碰它。脚本开头有
   `⓪a 复位渠道可用性` 把四个渠道显式置回 `UP`，以避免上轮失败残留导致误报。
-- **断言口径**：渠道归属一律读 `payment_attempts.channel_code` **列**（经 `/demo/trace?orderId=`），
+- **断言口径**：渠道归属一律读 `channel_orders.channel_code` **列**（经 `/demo/trace?orderId=`），
   **不以渠道引用字符串的形态为准**，也不读 `payments` 表——该表**没有** `channel_code` 列。
+  （渠道单表在 spec 041 由 `payment_attempts` 正名为 `channel_orders`。）
 
 ## 审计演示（spec 017）
 

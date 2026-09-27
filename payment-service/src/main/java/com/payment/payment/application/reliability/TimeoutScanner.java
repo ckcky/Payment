@@ -44,10 +44,11 @@ public class TimeoutScanner {
         Instant threshold = now.minus(config.getTimeout());
         int timedOut = 0;
         for (Payment payment : paymentRepository.findByStatus(PaymentStatus.PROCESSING)) {
-            if (payment.getCurrentAttemptId() == null) {
+            if (payment.getCurrentChannelNo() == null) {
                 continue;
             }
-            ChannelOrder attempt = attemptRepository.findById(payment.getCurrentAttemptId()).orElse(null);
+            // spec 041 / T16+T20：按渠道单**业务单号**反查（payments 不再持有 channel_orders.id）。
+            ChannelOrder attempt = attemptRepository.findByChannelNo(payment.getCurrentChannelNo()).orElse(null);
             if (attempt == null) {
                 continue;
             }

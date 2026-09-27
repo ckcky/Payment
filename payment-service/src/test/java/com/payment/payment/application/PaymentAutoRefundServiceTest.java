@@ -47,7 +47,7 @@ class PaymentAutoRefundServiceTest {
     private Payment succeededPayment() {
         Payment payment = new Payment("TXN-AR", "order-ar", "user-ar", 100, "CNY", "idem-ar");
         payments.save(payment);
-        payment.start(10L);
+        payment.start("CH-AR-1");
         payment.succeed();
         payments.save(payment);
         assertThat(payment.getStatus()).isEqualTo(PaymentStatus.SUCCEEDED);

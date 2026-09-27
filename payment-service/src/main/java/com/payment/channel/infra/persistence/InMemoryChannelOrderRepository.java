@@ -141,6 +141,25 @@ public class InMemoryChannelOrderRepository implements ChannelOrderRepository, C
         return save(order);
     }
 
+    /** spec 041 / T16+T20：业务单号口径的收敛，与 {@link #converge(Long, ChannelResult, int)} 同口径。 */
+    @Override
+    public ChannelOrder converge(String channelNo, ChannelResult result, int retries) {
+        ChannelOrder order = requireByChannelNo(channelNo);
+        for (int i = 0; i < retries; i++) {
+            order.recordRetry();
+        }
+        converge(order, result);
+        return save(order);
+    }
+
+    @Override
+    public ChannelOrder requireByChannelNo(String channelNo) {
+        return findByChannelNo(channelNo).orElseThrow(
+                () -> com.payment.common.core.error.BizException.of(
+                        com.payment.common.core.error.ErrorCodes.NOT_FOUND,
+                        "channel order not found: " + channelNo));
+    }
+
     @Override
     public ChannelOrder markUnknown(ChannelOrder attempt, String reason) {
         attempt.markUnknown(reason);

@@ -84,11 +84,11 @@ class PaymentPersistenceTest {
         Payment first = paymentRepository.findById(payment.getId()).orElseThrow();
         Payment second = paymentRepository.findById(payment.getId()).orElseThrow();
 
-        first.start(1L);
+        first.start("CH-LOCK-1");
         first.succeed();
         paymentRepository.save(first);
 
-        second.start(2L);
+        second.start("CH-LOCK-2");
         second.succeed();
         assertThatThrownBy(() -> paymentRepository.save(second))
                 .isInstanceOfSatisfying(BizException.class,
