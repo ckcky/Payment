@@ -2,7 +2,6 @@ package com.payment.payment.application;
 
 import com.payment.common.core.error.BizException;
 import com.payment.common.core.error.ErrorCodes;
-import com.payment.channel.application.ChannelResult;
 import com.payment.common.dto.channel.ChannelPayStatus;
 import com.payment.payment.domain.Payment;
 import com.payment.payment.domain.PaymentRepository;
@@ -129,24 +128,13 @@ public class PaymentPersistence {
      * 把权威渠道结果应用到支付单并落库（独立短事务）。
      *
      * <p><b>spec 041</b>：本方法<b>只写 {@code payments}</b>。渠道单的收敛由
-     * {@code ChannelOrderService.converge(orderId, result, retries)} 在渠道侧事务内完成；
-     * 调用方 MUST 在调用本方法<b>之前</b>完成渠道单收敛（渠道事实先成形，再推进支付状态）。</p>
-     */
-    @Transactional
-    public AppliedPayment applyAndPersist(Long paymentId, ChannelResult result) {
-        Payment payment = requirePayment(paymentId);
-        PaymentStatus fromStatus = payment.getStatus();
-        boolean changed = PaymentResultApplier.applyPayment(payment, result);
-        paymentRepository.save(payment);
-        return new AppliedPayment(payment, fromStatus, changed);
-    }
-
-    /**
-     * 跨域口径重载（spec 041 / T16）：扣款路径拿到的是 common-dto 的
-     * {@code ChannelPayReceipt}（三档结论），不再经渠道域内部件 {@code ChannelResult}。
+     * {@code ChannelOrderService.converge(channelNo, status, reference, reason, retries)}
+     * 在渠道侧事务内完成；调用方 MUST 在调用本方法<b>之前</b>完成渠道单收敛
+     * （渠道事实先成形，再推进支付状态）。</p>
      *
-     * <p>语义与上面的重载逐字相同（同一状态机、同一落库），只是结果类型不同；
-     * 回调路径仍走 {@code ChannelResult} 重载，待 spec 041 / T17 统一。</p>
+     * <p><b>spec 041 / T17</b>：入参是 common-dto 的三档结论 {@link ChannelPayStatus}——
+     * 扣款回执与回调通知两条路径自此共用同一口径，Payment 域不再出现渠道域内部件
+     * {@code ChannelResult}（ADR-0084 plan §2）。</p>
      */
     @Transactional
     public AppliedPayment applyAndPersist(Long paymentId, ChannelPayStatus status, String reason) {

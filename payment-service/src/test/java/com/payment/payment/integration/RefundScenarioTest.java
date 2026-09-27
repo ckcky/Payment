@@ -1,6 +1,6 @@
 package com.payment.payment.integration;
 
-import com.payment.channel.application.ChannelResult;
+import com.payment.common.dto.channel.ChannelRefundStatus;
 import com.payment.payment.application.refund.CreateRefundCommand;
 import com.payment.payment.application.refund.RefundApplicationService;
 import com.payment.payment.application.refund.RefundRpcCallbackService;
@@ -84,8 +84,8 @@ class RefundScenarioTest {
         assertThat(refund.getStatus()).isEqualTo(RefundStatus.UNKNOWN);
 
         // 渠道异步回调推成功 → 终态 + 记账 + 通知 order（双号）
-        Refund converged = callback.handleChannelCallback(refund.getRefundNo(),
-                ChannelResult.success("mock-refund-ref"));
+        Refund converged = callback.handleChannelCallback(refund.getRefundNo(), ChannelRefundStatus.SUCCESS,
+                "mock-refund-ref", null);
         assertThat(converged.getStatus()).isEqualTo(RefundStatus.SUCCEEDED);
         assertThat(stack.ledger.postingKeys).hasSize(1);
         assertThat(stack.order.refundNotifications).hasSize(1);
@@ -93,7 +93,8 @@ class RefundScenarioTest {
         assertThat(stack.order.refundNotifications.get(0).paymentRefundNo()).isEqualTo(refund.getRefundNo());
 
         // 回调重放：终态吸收，不重复记账/通知
-        callback.handleChannelCallback(refund.getRefundNo(), ChannelResult.success("mock-refund-ref"));
+        callback.handleChannelCallback(refund.getRefundNo(), ChannelRefundStatus.SUCCESS,
+                "mock-refund-ref", null);
         assertThat(stack.ledger.postingKeys).hasSize(1);
         assertThat(stack.order.refundNotifications).hasSize(1);
     }

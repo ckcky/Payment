@@ -79,8 +79,14 @@ class ReliabilityMetricsTest {
     private final SimpleMeterRegistry registry = new SimpleMeterRegistry();
     private final BusinessMetrics metrics = new MicrometerBusinessMetrics(registry);
 
+    /**
+     * 回调 / 收敛路径的渠道网关门面（spec 041 / T17）：与 {@link #gateway}（扣款路径夹具）分离，
+     * 因为它的渠道单服务必须是 {@link #attempts}（反向路径夹具所在的仓储）。
+     */
+    private final ChannelGateway convergenceGateway = new DefaultChannelGateway(
+            null, null, null, attempts, PaymentTestStack.fastRetryPolicy());
     private final PaymentResultProcessor processor =
-            new PaymentResultProcessor(payments, attempts, order);
+            new PaymentResultProcessor(payments, convergenceGateway, order);
     private final PaymentUnknownResolutionService resolution =
             new PaymentUnknownResolutionService(payments, processor, metrics, new StructuredAuditLogger());
     /** 渠道扣款重试策略（spec 041 / T16：重试环已下沉进网关模板方法）。 */

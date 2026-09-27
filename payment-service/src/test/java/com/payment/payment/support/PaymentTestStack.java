@@ -32,8 +32,18 @@ public final class PaymentTestStack {
     public final InMemoryChannelOrderRepository attempts = new InMemoryChannelOrderRepository();
     public final RecordingOrderGateway order = new RecordingOrderGateway();
 
+    /**
+     * 渠道网关门面（spec 041 / T17）：回调 / 人工收敛路径经它收敛渠道单并取回渠道码。
+     *
+     * <p>无注册表、无 Router（本栈不测渠道解析）——{@code convergeChannelOrder} 只用渠道单服务，
+     * 故 {@code registry} 传 {@code null} 即可；渠道单服务就是 {@link #attempts}
+     * （{@code InMemoryChannelOrderRepository} 同时实现 {@code ChannelOrderService}）。</p>
+     */
+    public final ChannelGateway gateway =
+            new DefaultChannelGateway(null, null, null, attempts, fastRetryPolicy());
+
     public final PaymentResultProcessor processor =
-            new PaymentResultProcessor(payments, attempts, order);
+            new PaymentResultProcessor(payments, gateway, order);
     public final PaymentUnknownResolutionService resolution =
             new PaymentUnknownResolutionService(payments, processor, new NoopBusinessMetrics(),
                     new StructuredAuditLogger());

@@ -1,7 +1,7 @@
 package com.payment.payment.infra.client;
 
 import com.payment.payment.application.RefundAttemptSettlementService;
-import com.payment.channel.application.ChannelResult;
+import com.payment.common.dto.channel.ChannelRefundStatus;
 import com.payment.payment.application.refund.RefundAttemptSettlementGateway;
 import org.springframework.stereotype.Component;
 
@@ -20,7 +20,8 @@ public class LocalRefundAttemptSettlementGateway implements RefundAttemptSettlem
     }
 
     @Override
-    public void convergeToTerminal(String paymentNo, String channelReference, ChannelResult outcome) {
-        settlementService.convergeRefundAttempt(paymentNo, channelReference, outcome);
+    public void convergeToTerminal(String paymentNo, String channelReference,
+                                   ChannelRefundStatus status, String reason) {
+        settlementService.convergeRefundAttempt(paymentNo, channelReference, status, reason);
     }
 }

@@ -12,7 +12,6 @@ import com.payment.common.core.observability.NoopBusinessMetrics;
 import com.payment.common.core.observability.StructuredAuditLogger;
 import com.payment.common.dto.rpc.RefundCommandRequest;
 import com.payment.common.dto.rpc.RefundCommandResponse;
-import com.payment.channel.application.ChannelResult;
 import com.payment.payment.domain.Payment;
 import com.payment.channel.domain.ChannelOrder;
 import com.payment.channel.domain.ChannelOrderStatus;
@@ -179,9 +178,8 @@ class PaymentAutoRefundServiceTest {
             @Override
             public void onChannelRefundResult(
                     com.payment.common.dto.channel.ChannelRefundNotified notified) {
-                refundCallback.handleChannelCallback(notified.refundNo(),
-                        com.payment.channel.application.ChannelResult.fromNotified(
-                                notified.status(), notified.channelTransactionId(), notified.reason()));
+                refundCallback.handleChannelCallback(notified.refundNo(), notified.status(),
+                        notified.channelTransactionId(), notified.reason());
             }
         });
 

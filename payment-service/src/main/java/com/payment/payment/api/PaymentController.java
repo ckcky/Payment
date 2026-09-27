@@ -69,6 +69,7 @@ public class PaymentController {
     /** 人工收敛 UNKNOWN（权威裁定，需 {@code X-Admin-Token}）。返回收敛后的支付单。 */
     @PostMapping("/{paymentNo}/resolve")
     public PaymentResponse resolve(@PathVariable String paymentNo, @Valid @RequestBody ResolveRequest request) {
-        return PaymentResponse.from(resolutionService.resolve(paymentNo, request.toResult()));
+        return PaymentResponse.from(resolutionService.resolve(
+                paymentNo, request.toStatus(), request.channelReference(), request.reason()));
     }
 }

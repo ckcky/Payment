@@ -9,7 +9,7 @@ import com.payment.common.core.observability.NoopBusinessMetrics;
 import com.payment.common.core.observability.StructuredAuditLogger;
 import com.payment.channel.application.ChannelCallbackHandler;
 import com.payment.channel.application.ChannelRegistry;
-import com.payment.channel.application.ChannelResult;
+import com.payment.common.dto.channel.ChannelPayStatus;
 import com.payment.channel.application.spi.ChannelCallbackEnvelope;
 import com.payment.channel.infra.plugins.alipay.AlipayChannelAdapter;
 import com.payment.channel.infra.plugins.alipay.AlipayGateway;
@@ -306,10 +306,10 @@ class PaymentCallbackPathParityTest {
     // ---- ⑥ 两路径共享同一收敛链路（结构证据） ----
 
     @Test
-    @DisplayName("两条路径共用同一 handleCallback：ChannelResult 语义决定结果，而非路径来源 [FR-205]")
+    @DisplayName("两条路径共用同一 handleCallback：渠道三档结论语义决定结果，而非路径来源 [FR-205]")
     void resultSemanticsDecideOutcomeNotThePath() {
-        // 同一 ChannelResult 直接喂给共享的收敛服务，结果与经 notify 映射出来的完全一致
-        stack.callback.handleCallback(PAYMENT_NO, ChannelResult.success("ch-1"));
+        // 同一渠道三档结论直接喂给共享的收敛服务，结果与经 notify 映射出来的完全一致
+        stack.callback.handleCallback(PAYMENT_NO, ChannelPayStatus.SUCCESS, "ch-1", null);
         PaymentStatus direct = status();
 
         resetPayment();

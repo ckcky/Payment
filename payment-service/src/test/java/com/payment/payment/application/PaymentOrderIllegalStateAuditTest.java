@@ -9,7 +9,7 @@ import com.payment.common.core.observability.MicrometerBusinessMetrics;
 import com.payment.common.core.observability.StructuredAuditLogger;
 import com.payment.common.dto.rpc.PaymentSucceededRequest;
 import com.payment.common.dto.rpc.RefundResultNotification;
-import com.payment.channel.application.ChannelResult;
+import com.payment.common.dto.channel.ChannelPayStatus;
 import com.payment.payment.domain.Payment;
 import com.payment.payment.domain.PaymentStatus;
 import com.payment.channel.infra.plugins.mock.MockChannelAdapter;
@@ -61,7 +61,7 @@ class PaymentOrderIllegalStateAuditTest {
     }
 
     private PaymentResultProcessor processor(OrderGateway orderGateway) {
-        return new PaymentResultProcessor(stack.payments, stack.attempts, orderGateway,
+        return new PaymentResultProcessor(stack.payments, stack.gateway, orderGateway,
                 facts -> {
                 },
                 new MicrometerBusinessMetrics(registry),
@@ -92,7 +92,7 @@ class PaymentOrderIllegalStateAuditTest {
         Payment payment = unknownPayment();
 
         boolean changed = processor(rejecting(ErrorCodes.STATE_TRANSITION_VIOLATION))
-                .applyAndNotify(payment.getPaymentNo(), ChannelResult.success("ref-1"));
+                .applyAndNotify(payment.getPaymentNo(), ChannelPayStatus.SUCCESS, "ref-1", null);
 
         assertThat(changed).isTrue();
         // 事实不回滚：支付仍是 SUCCEEDED
@@ -109,7 +109,7 @@ class PaymentOrderIllegalStateAuditTest {
         Payment payment = unknownPayment();
 
         processor(rejecting(ErrorCodes.ORDER_NOT_PAYABLE))
-                .applyAndNotify(payment.getPaymentNo(), ChannelResult.success("ref-2"));
+                .applyAndNotify(payment.getPaymentNo(), ChannelPayStatus.SUCCESS, "ref-2", null);
 
         assertThat(auditEvents()).anyMatch(e -> e.contains("payment.order_illegal_state_rejected"));
         assertThat(registry.get("payment.order_illegal_state_rejected").counter().count()).isEqualTo(1.0);
@@ -129,7 +129,7 @@ class PaymentOrderIllegalStateAuditTest {
             }
         };
 
-        boolean changed = processor(flaky).applyAndNotify(payment.getPaymentNo(), ChannelResult.success("ref-3"));
+        boolean changed = processor(flaky).applyAndNotify(payment.getPaymentNo(), ChannelPayStatus.SUCCESS, "ref-3", null);
 
         assertThat(changed).isTrue();
         assertThat(registry.get("payment.order_notify_failed").counter().count()).isEqualTo(1.0);
@@ -142,7 +142,7 @@ class PaymentOrderIllegalStateAuditTest {
     void successfulNotifyWritesNoAudit() {
         Payment payment = unknownPayment();
 
-        processor(stack.order).applyAndNotify(payment.getPaymentNo(), ChannelResult.success("ref-4"));
+        processor(stack.order).applyAndNotify(payment.getPaymentNo(), ChannelPayStatus.SUCCESS, "ref-4", null);
 
         assertThat(registry.find("payment.order_notify_failed").counter()).isNull();
         assertThat(auditEvents()).noneMatch(e -> e.contains("payment.order_illegal_state_rejected"));

@@ -1,6 +1,6 @@
 package com.payment.payment.application.refund;
 
-import com.payment.channel.application.ChannelResult;
+import com.payment.common.dto.channel.ChannelRefundStatus;
 
 /**
  * refund 域 → payment 域的退款尝试收敛端口（fix：channel_orders 的 REFUND 行状态同步）：
@@ -10,6 +10,9 @@ import com.payment.channel.application.ChannelResult;
  *
  * <p>背景：019 之前尝试行只在渠道调用瞬间落一次状态，异步受理（UNKNOWN）后回调到达时
  * 无人更新，导致演示与对账视角的退款尝试永久停留在 UNKNOWN。</p>
+ *
+ * <p><b>spec 041 / T17</b>：入参只说 common-dto 的三档结论（{@link ChannelRefundStatus}），
+ * 不再携带渠道域内部件 {@code ChannelResult}（ADR-0084 plan §2）。</p>
  */
 public interface RefundAttemptSettlementGateway {
 
@@ -18,7 +21,9 @@ public interface RefundAttemptSettlementGateway {
      *
      * @param paymentNo        所属支付单号（尝试行的归属锚点）
      * @param channelReference 渠道退款流水号（优先精确匹配；resolve 路径可能为 null，回退最近一条未收敛尝试）
-     * @param outcome          渠道权威结果（仅 SUCCESS/FAILURE 有效，UNKNOWN 不收敛）
+     * @param status           渠道三档结论（仅 SUCCESS/FAILURE 有效，UNKNOWN 不收敛）
+     * @param reason           失败原因（{@code null} 时取默认文案）
      */
-    void convergeToTerminal(String paymentNo, String channelReference, ChannelResult outcome);
+    void convergeToTerminal(String paymentNo, String channelReference,
+                            ChannelRefundStatus status, String reason);
 }

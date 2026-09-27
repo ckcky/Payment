@@ -1,6 +1,7 @@
 package com.payment.channel.application;
 
 import com.payment.channel.domain.ChannelOrder;
+import com.payment.common.dto.channel.ChannelPayStatus;
 
 /**
  * 渠道单服务（spec 041）：渠道网关域对「渠道单」这一聚合的<b>业务服务</b>端口。
@@ -187,6 +188,38 @@ public interface ChannelOrderService {
      * @return 已落库的渠道单
      */
     ChannelOrder converge(String channelNo, ChannelResult result, int retries);
+
+    /**
+     * 收敛的<b>跨域口径</b>（spec 041 / T17）：入参只说 common-dto 的三档结论
+     * （{@link ChannelPayStatus}），由渠道域自己翻回内部结果类型。
+     *
+     * <h3>为什么需要这个重载</h3>
+     * <p>回调 / 人工收敛路径的调用方是 <b>Payment 侧</b>（{@code PaymentResultProcessor}）。
+     * 按 ADR-0084 plan §2「Payment 可依赖 {@code channel.application.port.ChannelGateway} 与共享 DTO；
+     * 禁止依赖 Channel 的其他 application 类型」，Payment <b>MUST NOT</b> 出现
+     * {@link ChannelResult}——那是渠道域的内部件。三档结论是两边共有的语义，故由本重载承接。</p>
+     *
+     * <h3>翻译为什么是逐字等价的</h3>
+     * <p>回调路径上「通信」必然成功（报文已送达平台），故 {@code transportCode} 恒
+     * {@code SUCCESS}、{@code businessCode} 由三档结论唯一决定——这正是
+     * {@link ChannelResult#fromNotified(ChannelPayStatus, String, String)} 的口径，
+     * 也是回调路径改造前的既有形态。{@code errorType} 因此由三档结论唯一派生
+     * （SUCCESS → {@code null} / FAILURE → HARD / UNKNOWN → UNKNOWN），落库事实不变。</p>
+     *
+     * <p>{@code UNKNOWN} <b>保留渠道流水号</b>（{@code backfillChannelReference} 靠它），
+     * 与既有 {@code fromNotified} 的注释同因。</p>
+     *
+     * @param channelNo        渠道单业务单号（{@code CH}+雪花，ADR-0063）
+     * @param status           跨域三档结论
+     * @param channelReference 渠道交易号（可为 {@code null}：UNKNOWN 时渠道未读到）
+     * @param reason           失败/无结论原因
+     * @param retries          本次交互实际发生的重试轮次（回调路径恒 0）
+     */
+    default ChannelOrder converge(String channelNo, ChannelPayStatus status, String channelReference,
+                                  String reason, int retries) {
+        return converge(channelNo,
+                ChannelResult.fromNotified(status, channelReference, reason), retries);
+    }
 
     /**
      * 按渠道单<b>业务单号</b>取回持久态；不存在即抛 {@code NOT_FOUND}。

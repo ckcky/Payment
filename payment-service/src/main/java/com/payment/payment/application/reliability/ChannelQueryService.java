@@ -1,5 +1,6 @@
 package com.payment.payment.application.reliability;
 
+import com.payment.common.dto.channel.ChannelPayStatus;
 import com.payment.common.core.dye.DyeMode;
 import com.payment.common.core.observability.BusinessMetrics;
 import com.payment.payment.application.PaymentUnknownResolutionService;
@@ -169,7 +170,14 @@ public class ChannelQueryService {
         if (result.status() != ChannelResult.Status.UNKNOWN) {
             // spec 041 / FR-022：一律按业务单号寻址（数值主键不再出应用服务边界，ADR-0063）。
             // 收敛服务返回的是**收敛后**的支付单，据此回答「是否已脱离 UNKNOWN」。
-            return resolution.resolve(payment.getPaymentNo(), result).getStatus()
+            // spec 041 / T17：收敛入口统一说 common-dto 三档结论（query 契约本身的迁移属 T18）。
+            ChannelPayStatus payStatus = switch (result.status()) {
+                case SUCCESS -> ChannelPayStatus.SUCCESS;
+                case FAILURE -> ChannelPayStatus.FAILURE;
+                case UNKNOWN -> ChannelPayStatus.UNKNOWN;
+            };
+            return resolution.resolve(payment.getPaymentNo(), payStatus,
+                    result.channelReference(), result.reason()).getStatus()
                     != com.payment.payment.domain.PaymentStatus.UNKNOWN;
         }
         if (payment.getQueryAttempts() >= config.getQueryMaxAttempts()) {

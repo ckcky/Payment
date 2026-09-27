@@ -1,5 +1,6 @@
 package com.payment.payment.application.refund;
 
+import com.payment.common.dto.channel.ChannelRefundStatus;
 import com.payment.common.core.error.BizException;
 import com.payment.common.core.error.ErrorCodes;
 import com.payment.common.core.observability.BusinessMetrics;
@@ -112,12 +113,19 @@ public class RefundApplicationService {
         // 渠道结果三态统一经 RefundResultProcessor 收敛（T108：同步受理 / 异步回调 / resolve 一条路径）。
         // 异步受理模式渠道返回「已受理未终局」= UNKNOWN，退款停在待收敛态，等回调 / resolve 推进。
         RefundStatus before = refund.getStatus();
-        ChannelResult outcome = switch (attempt.status()) {
-            case "SUCCEEDED" -> ChannelResult.success(attempt.channelReference());
-            case "FAILED" -> ChannelResult.businessFailure(attempt.channelReference(), "channel refund failed");
-            default -> ChannelResult.businessUnknown("channel refund unknown / accepted in-flight");
+        // spec 041 / T17：三档结论直接走 common-dto（不再经渠道域内部件 ChannelResult）。
+        ChannelRefundStatus status = switch (attempt.status()) {
+            case "SUCCEEDED" -> ChannelRefundStatus.SUCCESS;
+            case "FAILED" -> ChannelRefundStatus.FAILURE;
+            default -> ChannelRefundStatus.UNKNOWN;
         };
-        refund = resultProcessor.apply(refund, outcome, RefundResultProcessor.Source.SYNC);
+        String reason = switch (status) {
+            case SUCCESS -> null;
+            case FAILURE -> "channel refund failed";
+            case UNKNOWN -> "channel refund unknown / accepted in-flight";
+        };
+        refund = resultProcessor.apply(refund, status, attempt.channelReference(), reason,
+                RefundResultProcessor.Source.SYNC);
         auditAcceptance(refund, before);
 
         return refund;

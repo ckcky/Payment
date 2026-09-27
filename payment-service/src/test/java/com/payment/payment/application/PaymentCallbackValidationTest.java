@@ -116,7 +116,7 @@ class PaymentCallbackValidationTest {
         // 用记录式观测装配真实收敛服务：这样指标/审计都进内存，可断言。
         // 指标同时交给网关模板（签名段的拒绝由它计）与入向端口（业务段的拒绝由它计）——
         // 两段共用一个记录器，才能证明「无论在哪一段被拒，都留了痕迹」。
-        PaymentResultProcessor processor = new PaymentResultProcessor(payments, attempts, stack.order);
+        PaymentResultProcessor processor = new PaymentResultProcessor(payments, stack.gateway, stack.order);
         PaymentCallbackService callback = new PaymentCallbackService(processor, payments, obs.metrics, obs.audit);
         PaymentResultPort port = new DefaultPaymentResultPort(callback, null,
                 payments, attempts, obs.metrics, obs.audit);

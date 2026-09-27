@@ -1,5 +1,6 @@
 package com.payment.payment.application.refund;
 
+import com.payment.common.dto.channel.ChannelRefundStatus;
 import com.payment.common.core.observability.BusinessMetrics;
 import com.payment.common.core.trace.TraceContext;
 import com.payment.channel.application.port.ChannelGateway;
@@ -137,7 +138,14 @@ public class RefundUnknownQueryScheduler {
         if (result.status() == ChannelResult.Status.UNKNOWN) {
             return false; // 渠道无记录 / 仍不明确：保持 UNKNOWN
         }
-        Refund convergedRefund = resultProcessor.apply(refund, result, RefundResultProcessor.Source.CHANNEL_QUERY);
+        // spec 041 / T17：结果路径统一说 common-dto 三档结论（query 契约本身的迁移属 T18）。
+        ChannelRefundStatus status = switch (result.status()) {
+            case SUCCESS -> ChannelRefundStatus.SUCCESS;
+            case FAILURE -> ChannelRefundStatus.FAILURE;
+            case UNKNOWN -> ChannelRefundStatus.UNKNOWN;
+        };
+        Refund convergedRefund = resultProcessor.apply(refund, status, result.channelReference(),
+                result.reason(), RefundResultProcessor.Source.CHANNEL_QUERY);
         log.info("退款主动查询收敛 refundNo={} status={} channelRef={}",
                 refund.getRefundNo(), convergedRefund.getStatus(), result.channelReference());
         return true;

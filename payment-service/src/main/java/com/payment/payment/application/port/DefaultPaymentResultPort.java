@@ -1,6 +1,5 @@
 package com.payment.payment.application.port;
 
-import com.payment.channel.application.ChannelResult;
 import com.payment.common.core.error.BizException;
 import com.payment.common.core.error.ErrorCodes;
 import com.payment.common.core.observability.BusinessMetrics;
@@ -88,8 +87,11 @@ public class DefaultPaymentResultPort implements PaymentResultPort {
                 reject(payment, rejection);
                 return PayNotifyOutcome.rejected(rejection);
             }
-            // 收敛复用既有链路（终态吸收 + 乱序保护 + 幂等，全部由它保证）
-            payCallbackService.handleCallback(paymentNo, toResult(notified));
+            // 收敛复用既有链路（终态吸收 + 乱序保护 + 幂等，全部由它保证）。
+            // spec 041 / T17：直接把 common-dto 的三档结论交给 Payment 侧，不再经
+            // 渠道域内部件 ChannelResult 中转（ADR-0084 plan §2）。
+            payCallbackService.handleCallback(paymentNo, notified.status(),
+                    notified.channelTransactionId(), notified.reason());
             return PayNotifyOutcome.accepted();
         } catch (BizException ex) {
             log.warn("channel callback processing failed channel={} paymentNo={} reason={}",
@@ -105,7 +107,8 @@ public class DefaultPaymentResultPort implements PaymentResultPort {
 
     @Override
     public void onChannelRefundResult(ChannelRefundNotified notified) {
-        refundCallbackService.handleChannelCallback(notified.refundNo(), toResult(notified));
+        refundCallbackService.handleChannelCallback(notified.refundNo(), notified.status(),
+                notified.channelTransactionId(), notified.reason());
     }
 
     /**
@@ -192,16 +195,5 @@ public class DefaultPaymentResultPort implements PaymentResultPort {
             return "channel_reference";
         }
         return "other";
-    }
-
-    /** 跨域事件 → 网关域结果：三档结论 + 渠道流水号 + 原因，逐字还原（含 UNKNOWN 的流水号）。 */
-    private static ChannelResult toResult(ChannelPayNotified notified) {
-        return ChannelResult.fromNotified(notified.status(),
-                notified.channelTransactionId(), notified.reason());
-    }
-
-    private static ChannelResult toResult(ChannelRefundNotified notified) {
-        return ChannelResult.fromNotified(notified.status(),
-                notified.channelTransactionId(), notified.reason());
     }
 }

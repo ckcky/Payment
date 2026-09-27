@@ -2,7 +2,7 @@ package com.payment.payment.application;
 
 import com.payment.channel.application.ChannelOrderService;
 import com.payment.channel.application.ChannelOrderServices;
-import com.payment.channel.application.ChannelResult;
+import com.payment.common.dto.channel.ChannelRefundStatus;
 import com.payment.channel.domain.ChannelOrder;
 import com.payment.channel.domain.ChannelOrderRepository;
 import com.payment.channel.domain.ChannelOrderStatus;
@@ -66,12 +66,16 @@ public class RefundAttemptSettlementService {
     /**
      * 将该支付单的退款尝试收敛到终态。
      *
+     * <p><b>spec 041 / T17</b>：入参只说 common-dto 的三档结论（{@link ChannelRefundStatus}）。</p>
+     *
      * @param paymentNo        所属支付单号（尝试行的归属锚点）
      * @param channelReference 渠道退款流水号（优先精确匹配；落空且恰有一条未收敛尝试则回退并回填；resolve 路径可能为 null）
-     * @param outcome          渠道权威结果（仅 SUCCESS/FAILURE 有效，UNKNOWN 不收敛）
+     * @param status           渠道三档结论（仅 SUCCESS/FAILURE 有效，UNKNOWN 不收敛）
+     * @param reason           失败原因（{@code null} 时取默认文案）
      */
-    public void convergeRefundAttempt(String paymentNo, String channelReference, ChannelResult outcome) {
-        if (outcome.status() == ChannelResult.Status.UNKNOWN) {
+    public void convergeRefundAttempt(String paymentNo, String channelReference,
+                                      ChannelRefundStatus status, String reason) {
+        if (status == ChannelRefundStatus.UNKNOWN) {
             return; // 未取得权威结论，尝试行保持未收敛态
         }
         List<ChannelOrder> refundAttempts = attemptRepository.findByPaymentNo(paymentNo).stream()
@@ -84,7 +88,7 @@ public class RefundAttemptSettlementService {
                     .findFirst()
                     .orElse(null);
             if (target == null) {
-                target = soleUnconverged(refundAttempts, paymentNo, channelReference, outcome.status());
+                target = soleUnconverged(refundAttempts, paymentNo, channelReference, status);
                 if (target == null) {
                     return; // 无唯一在途，不臆测归属
                 }
@@ -103,10 +107,10 @@ public class RefundAttemptSettlementService {
         }
         // 回退匹配时先回填渠道引用（终态迁移前，终态行不回填）
         boolean refBackfilled = channelReference != null && target.backfillChannelReference(channelReference);
-        boolean changed = switch (outcome.status()) {
+        boolean changed = switch (status) {
             case SUCCESS -> target.succeed();
-            case FAILURE -> target.fail(outcome.reason() == null ? "channel refund failed" : outcome.reason());
-            default -> false;
+            case FAILURE -> target.fail(reason == null ? "channel refund failed" : reason);
+            case UNKNOWN -> false;
         };
         if (changed || refBackfilled) {
             // INV-5：写入口唯一——经渠道层端口落库，而非直连仓储。
@@ -123,7 +127,7 @@ public class RefundAttemptSettlementService {
      * （异步受理无引用的常态）；零条（已收敛过）或多条（归属有歧义）不臆测，返回 null。
      */
     private ChannelOrder soleUnconverged(List<ChannelOrder> refundAttempts, String paymentNo,
-                                           String channelReference, ChannelResult.Status targetStatus) {
+                                           String channelReference, ChannelRefundStatus targetStatus) {
         List<ChannelOrder> unconverged = refundAttempts.stream()
                 .filter(a -> a.getStatus() == ChannelOrderStatus.UNKNOWN
                         || a.getStatus() == ChannelOrderStatus.ACCEPTED)

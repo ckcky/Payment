@@ -4,7 +4,7 @@ import com.payment.common.core.security.SignatureVerifier;
 import com.payment.payment.application.CreatePaymentCommand;
 import com.payment.payment.application.PaymentApplicationService;
 import com.payment.payment.application.PaymentCallbackService;
-import com.payment.channel.application.ChannelResult;
+import com.payment.common.dto.channel.ChannelPayStatus;
 import com.payment.payment.domain.Payment;
 import java.util.UUID;
 import org.junit.jupiter.api.Nested;
@@ -103,11 +103,13 @@ class ChannelCallbackSecurityTest {
 
         mockMvc.perform(signed(body)).andExpect(status().isOk());
 
-        ArgumentCaptor<ChannelResult> captor = ArgumentCaptor.forClass(ChannelResult.class);
-        verify(callbackService, times(1)).handleCallback(eq(payment.getPaymentNo()), captor.capture());
+        ArgumentCaptor<ChannelPayStatus> statusCaptor = ArgumentCaptor.forClass(ChannelPayStatus.class);
+        ArgumentCaptor<String> referenceCaptor = ArgumentCaptor.forClass(String.class);
+        verify(callbackService, times(1)).handleCallback(eq(payment.getPaymentNo()),
+                statusCaptor.capture(), referenceCaptor.capture(), any());
         // 原始 body 必须被完整读取并正确反序列化（CachedBodyHttpServletRequest 生效）
-        assertThat(captor.getValue().status()).isEqualTo(ChannelResult.Status.SUCCESS);
-        assertThat(captor.getValue().channelReference()).isEqualTo("ch-ref-1");
+        assertThat(statusCaptor.getValue()).isEqualTo(ChannelPayStatus.SUCCESS);
+        assertThat(referenceCaptor.getValue()).isEqualTo("ch-ref-1");
     }
 
     /** 占位期：签名错误仍放行（验签为空实现）。实现验签后本用例须反转为 403。 */
@@ -121,7 +123,7 @@ class ChannelCallbackSecurityTest {
         mockMvc.perform(callback(body, timestamp, "deadbeef"))
                 .andExpect(status().isOk());
 
-        verify(callbackService, times(1)).handleCallback(eq(payment.getPaymentNo()), any());
+        verify(callbackService, times(1)).handleCallback(eq(payment.getPaymentNo()), any(), any(), any());
     }
 
     /** 占位期：缺少签名头仍放行。实现验签后本用例须反转为 403。 */
@@ -136,7 +138,7 @@ class ChannelCallbackSecurityTest {
                         .content(body))
                 .andExpect(status().isOk());
 
-        verify(callbackService, times(1)).handleCallback(eq(payment.getPaymentNo()), any());
+        verify(callbackService, times(1)).handleCallback(eq(payment.getPaymentNo()), any(), any(), any());
     }
 
     /** 占位期：时间戳超出防重放窗口仍放行。实现验签后本用例须反转为 403。 */
@@ -151,7 +153,7 @@ class ChannelCallbackSecurityTest {
                         SignatureVerifier.sign(SECRET, staleTimestamp, body)))
                 .andExpect(status().isOk());
 
-        verify(callbackService, times(1)).handleCallback(eq(payment.getPaymentNo()), any());
+        verify(callbackService, times(1)).handleCallback(eq(payment.getPaymentNo()), any(), any(), any());
     }
 
     /** 占位期：body 被篡改仍放行。实现验签后本用例须反转为 403。 */
@@ -168,7 +170,7 @@ class ChannelCallbackSecurityTest {
                         SignatureVerifier.sign(SECRET, timestamp, signedBody)))
                 .andExpect(status().isOk());
 
-        verify(callbackService, times(1)).handleCallback(eq(payment.getPaymentNo()), any());
+        verify(callbackService, times(1)).handleCallback(eq(payment.getPaymentNo()), any(), any(), any());
     }
 
     /**

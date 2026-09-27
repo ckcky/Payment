@@ -6,7 +6,7 @@ import com.payment.common.dto.rpc.PaymentAmountQueryRequest;
 import com.payment.common.dto.rpc.PaymentAmountQueryResponse;
 import com.payment.common.dto.rpc.RefundResultNotification;
 import com.payment.payment.application.OrderGateway;
-import com.payment.channel.application.ChannelResult;
+import com.payment.common.dto.channel.ChannelRefundStatus;
 import com.payment.payment.mq.PaymentEventPublisher;
 import com.payment.payment.domain.Refund;
 import com.payment.payment.domain.RefundRepository;
@@ -101,14 +101,19 @@ public class RefundResultProcessor {
     /**
      * 应用一次渠道结果并统一后处理。
      *
+     * <p><b>spec 041 / T17</b>：入参是 common-dto 的三档结论（{@link ChannelRefundStatus}）+
+     * 渠道退款流水号 + 原因，不再经渠道域内部件 {@code ChannelResult}（ADR-0084 plan §2）。
+     * 三档结论与 {@code ChannelResult.Status} 同名同序，映射逐字等价。</p>
+     *
      * @return 收敛后的退款聚合（终态吸收后可能与入参同例）
      */
-    public Refund apply(Refund refund, ChannelResult outcome, Source source) {
+    public Refund apply(Refund refund, ChannelRefundStatus status,
+                        String channelReference, String reason, Source source) {
         RefundStatus fromStatus = refund.getStatus();
-        boolean changed = switch (outcome.status()) {
+        boolean changed = switch (status) {
             case SUCCESS -> refund.succeed();
-            case FAILURE -> refund.fail(outcome.reason() == null ? "channel refund failed" : outcome.reason());
-            case UNKNOWN -> refund.markUnknown(outcome.reason() == null ? "refund still unknown" : outcome.reason());
+            case FAILURE -> refund.fail(reason == null ? "channel refund failed" : reason);
+            case UNKNOWN -> refund.markUnknown(reason == null ? "refund still unknown" : reason);
         };
         if (!changed) {
             // 终态吸收 / 重复幂等：不重复记账、不重复通知
@@ -122,10 +127,10 @@ public class RefundResultProcessor {
 
         // 退款尝试同步收敛（fix：UNKNOWN 落库的 REFUND 尝试行随权威结果收敛终态；
         // SYNC 终态路径在此被终态吸收，异步/resolve 路径在此完成 UNKNOWN → 终态的补齐）。
-        if (outcome.status() != ChannelResult.Status.UNKNOWN) {
+        if (status != ChannelRefundStatus.UNKNOWN) {
             try {
                 attemptSettlementGateway.convergeToTerminal(
-                        refund.getPaymentNo(), outcome.channelReference(), outcome);
+                        refund.getPaymentNo(), channelReference, status, reason);
             } catch (RuntimeException ex) {
                 // 尝试行收敛失败不影响退款事实与下游（观测数据，非资金路径）
                 log.warn("退款尝试收敛失败（不影响退款事实）refundNo={} paymentNo={} reason={}",

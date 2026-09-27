@@ -19,6 +19,7 @@ import com.payment.channel.application.RouteContext;
 import com.payment.common.core.dye.DyeMode;
 import com.payment.common.dto.channel.ChannelPayCommand;
 import com.payment.common.dto.channel.ChannelPayReceipt;
+import com.payment.common.dto.channel.ChannelPayStatus;
 import com.payment.common.dto.channel.PaymentScene;
 
 import java.util.Optional;
@@ -160,6 +161,33 @@ public interface ChannelGateway {
      *         {@link Optional#empty()}（由调用方决定回落到路由结果）
      */
     Optional<String> recordedChannelCode(String paymentNo);
+
+    /**
+     * 收敛渠道单（spec 041 / T17 / FR-004）：把跨域三档结论落进渠道单状态机。
+     *
+     * <h3>为什么它必须是一个门面方法（而不是 Payment 自己调 ChannelOrderService）</h3>
+     * <p>渠道单是渠道域的聚合：它的载入、收敛与落库是渠道域内部事务。ADR-0084 plan §2 明确
+     * 「Payment 可依赖 {@code channel.application.port.ChannelGateway} 与共享 DTO；
+     * <b>禁止</b>依赖 Channel 的其他 application 类型、domain…」——而
+     * {@code ChannelOrderService} 与 {@code ChannelOrder} 正是那两类。Payment 侧此前
+     * （{@code PaymentResultProcessor}）直接调渠道单服务并读聚合取渠道码，等于把渠道单的
+     * 生命周期编排写进资金动作域（INV-003）。收进门面后 Payment 只回答
+     * 「哪条渠道单 + 什么结论」，<b>怎么收敛</b>由渠道域决定。</p>
+     *
+     * <h3>为什么返回值是渠道码</h3>
+     * <p>账本记账需要渠道身份，而它的权威值在 {@code channel_orders.channel_code}。
+     * 让调用方为此回读渠道单（或依赖回调报文里的渠道码）都会引入第二个事实源；
+     * 由本方法在收敛的同一个往返里回带，口径唯一。</p>
+     *
+     * @param channelNo        渠道单业务单号（取自 {@code payments.channel_no}，ADR-0063）
+     * @param status           跨域三档结论
+     * @param channelReference 渠道交易号（可为 {@code null}：UNKNOWN 时渠道未读到）
+     * @param reason           失败/无结论原因
+     * @param retries          本次交互实际发生的重试轮次（回调路径恒 0，ADR-0013）
+     * @return 该渠道单的渠道码（权威值，账本记账用）
+     */
+    String convergeChannelOrder(String channelNo, ChannelPayStatus status,
+                                String channelReference, String reason, int retries);
 
     /**
      * 反向路径的<b>先验校验</b>（INV-6）：确认该渠道码可解析，未注册即抛

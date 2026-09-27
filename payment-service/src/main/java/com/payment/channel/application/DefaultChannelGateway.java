@@ -365,6 +365,26 @@ public class DefaultChannelGateway implements ChannelGateway {
                 .filter(code -> code != null && !code.isBlank());
     }
 
+    /**
+     * 收敛渠道单（spec 041 / T17）：载入 → 记重试轮次 → 收敛 → 落库，全在渠道域内完成，
+     * 并把渠道码回带（账本记账的权威渠道身份）。
+     *
+     * <p>兼容构造（无渠道单服务）下无渠道单可收敛 ⇒ 抛
+     * {@link IllegalStateException}，与 {@link #requireRegistry} 对「缺注册表」的处置同口径：
+     * 这是装配缺失（编程错误），不是可静默回落的业务分支。生产装配恒注入渠道单服务。</p>
+     */
+    @Override
+    public String convergeChannelOrder(String channelNo, ChannelPayStatus status,
+                                       String channelReference, String reason, int retries) {
+        if (channelOrderService == null) {
+            throw new IllegalStateException(
+                    "channel gateway has no channel order service: convergence requires one");
+        }
+        return channelOrderService
+                .converge(channelNo, status, channelReference, reason, retries)
+                .getChannelCode();
+    }
+
     @Override
     public void requireRegistered(String channelCode) {
         // 委托解析即校验：未注册由注册表抛 INVALID_ARGUMENT（错误口径与 query 一致）

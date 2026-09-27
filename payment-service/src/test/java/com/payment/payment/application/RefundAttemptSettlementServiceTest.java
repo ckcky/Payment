@@ -2,7 +2,7 @@ package com.payment.payment.application;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
-import com.payment.channel.application.ChannelResult;
+import com.payment.common.dto.channel.ChannelRefundStatus;
 import com.payment.channel.domain.ChannelOrder;
 import com.payment.channel.domain.ChannelOrderStatus;
 import com.payment.channel.infra.persistence.InMemoryChannelOrderRepository;
@@ -27,7 +27,7 @@ class RefundAttemptSettlementServiceTest {
     void convergeByChannelReferenceMovesUnknownAttemptToSucceeded() {
         unknownRefundAttempt("PM-1", "mock-refund-ref-1");
 
-        service.convergeRefundAttempt("PM-1", "mock-refund-ref-1", ChannelResult.success("mock-refund-ref-1"));
+        service.convergeRefundAttempt("PM-1", "mock-refund-ref-1", ChannelRefundStatus.SUCCESS, null);
 
         assertThat(attempts.findByPaymentNo("PM-1").get(0).getStatus())
                 .isEqualTo(ChannelOrderStatus.SUCCEEDED);
@@ -38,7 +38,7 @@ class RefundAttemptSettlementServiceTest {
         unknownRefundAttempt("PM-1", "mock-refund-ref-1");
 
         service.convergeRefundAttempt("PM-1", "mock-refund-ref-1",
-                ChannelResult.businessFailure("mock-refund-ref-1", "channel declined"));
+                ChannelRefundStatus.FAILURE, "channel declined");
 
         ChannelOrder attempt = attempts.findByPaymentNo("PM-1").get(0);
         assertThat(attempt.getStatus()).isEqualTo(ChannelOrderStatus.FAILED);
@@ -50,7 +50,7 @@ class RefundAttemptSettlementServiceTest {
         unknownRefundAttempt("PM-1", "mock-refund-ref-1");
         ChannelOrder latest = unknownRefundAttempt("PM-1", "mock-refund-ref-2");
 
-        service.convergeRefundAttempt("PM-1", null, ChannelResult.success(null));
+        service.convergeRefundAttempt("PM-1", null, ChannelRefundStatus.SUCCESS, null);
 
         assertThat(latest.getStatus()).isEqualTo(ChannelOrderStatus.SUCCEEDED);
         assertThat(attempts.findByPaymentNo("PM-1").stream()
@@ -63,7 +63,7 @@ class RefundAttemptSettlementServiceTest {
     void convergeUnknownOutcomeKeepsAttemptNonTerminal() {
         unknownRefundAttempt("PM-1", "mock-refund-ref-1");
 
-        service.convergeRefundAttempt("PM-1", "mock-refund-ref-1", ChannelResult.businessUnknown("still unknown"));
+        service.convergeRefundAttempt("PM-1", "mock-refund-ref-1", ChannelRefundStatus.UNKNOWN, "still unknown");
 
         assertThat(attempts.findByPaymentNo("PM-1").get(0).getStatus())
                 .isEqualTo(ChannelOrderStatus.UNKNOWN);
@@ -73,9 +73,9 @@ class RefundAttemptSettlementServiceTest {
     void convergeRepeatedResultIsAbsorbedByTerminalState() {
         unknownRefundAttempt("PM-1", "mock-refund-ref-1");
 
-        service.convergeRefundAttempt("PM-1", "mock-refund-ref-1", ChannelResult.success("mock-refund-ref-1"));
+        service.convergeRefundAttempt("PM-1", "mock-refund-ref-1", ChannelRefundStatus.SUCCESS, null);
         // 重复回调：终态吸收，状态不变
-        service.convergeRefundAttempt("PM-1", "mock-refund-ref-1", ChannelResult.success("mock-refund-ref-1"));
+        service.convergeRefundAttempt("PM-1", "mock-refund-ref-1", ChannelRefundStatus.SUCCESS, null);
 
         assertThat(attempts.findByPaymentNo("PM-1").get(0).getStatus())
                 .isEqualTo(ChannelOrderStatus.SUCCEEDED);
@@ -88,7 +88,7 @@ class RefundAttemptSettlementServiceTest {
         unknownRefundAttempt("PM-1", null);
 
         service.convergeRefundAttempt("PM-1", "mock-refund-ref-cb",
-                ChannelResult.businessFailure("mock-refund-ref-cb", "channel declined"));
+                ChannelRefundStatus.FAILURE, "channel declined");
 
         ChannelOrder attempt = attempts.findByPaymentNo("PM-1").get(0);
         assertThat(attempt.getStatus()).isEqualTo(ChannelOrderStatus.FAILED);
@@ -103,7 +103,7 @@ class RefundAttemptSettlementServiceTest {
         unknownRefundAttempt("PM-1", null);
 
         service.convergeRefundAttempt("PM-1", "mock-refund-ref-404",
-                ChannelResult.success("mock-refund-ref-404"));
+                ChannelRefundStatus.SUCCESS, null);
 
         assertThat(attempts.findByPaymentNo("PM-1").stream()
                 .allMatch(a -> a.getStatus() == ChannelOrderStatus.UNKNOWN))
@@ -118,7 +118,7 @@ class RefundAttemptSettlementServiceTest {
         paymentAttempt.markUnknown("pay accepted in-flight");
         attempts.save(paymentAttempt);
 
-        service.convergeRefundAttempt("PM-1", "mock-pay-ref-1", ChannelResult.success("mock-pay-ref-1"));
+        service.convergeRefundAttempt("PM-1", "mock-pay-ref-1", ChannelRefundStatus.SUCCESS, null);
 
         assertThat(attempts.findByPaymentNo("PM-1").get(0).getStatus())
                 .isEqualTo(ChannelOrderStatus.UNKNOWN);

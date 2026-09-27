@@ -1,7 +1,7 @@
 package com.payment.payment.integration;
 
 import com.payment.payment.application.PaymentApplicationService;
-import com.payment.channel.application.ChannelResult;
+import com.payment.common.dto.channel.ChannelPayStatus;
 import com.payment.payment.domain.Payment;
 import com.payment.payment.domain.PaymentStatus;
 import com.payment.channel.infra.plugins.mock.MockChannelAdapter;
@@ -28,13 +28,13 @@ class PaymentUnknownResolutionTest {
         assertThat(payment.getStatus()).isEqualTo(PaymentStatus.UNKNOWN);
         assertThat(stack.order.succeededRequests).isEmpty(); // UNKNOWN 不通知 order
 
-        Payment resolved = stack.resolution.resolve(payment.getPaymentNo(), ChannelResult.success("authoritative"));
+        Payment resolved = stack.resolution.resolve(payment.getPaymentNo(), ChannelPayStatus.SUCCESS, "authoritative", null);
         assertThat(resolved.getStatus()).isEqualTo(PaymentStatus.SUCCEEDED);
         assertThat(service.getPaymentByNo(payment.getPaymentNo()).getStatus())
                 .isEqualTo(PaymentStatus.SUCCEEDED);
         assertThat(stack.order.succeededRequests).hasSize(1); // 收敛为成功，通知 order 一次
 
-        Payment again = stack.resolution.resolve(payment.getPaymentNo(), ChannelResult.success("authoritative"));
+        Payment again = stack.resolution.resolve(payment.getPaymentNo(), ChannelPayStatus.SUCCESS, "authoritative", null);
         assertThat(again.getStatus()).isEqualTo(PaymentStatus.SUCCEEDED);
         assertThat(stack.order.succeededRequests).hasSize(1); // 幂等：不再第二次通知 order
     }
@@ -45,7 +45,7 @@ class PaymentUnknownResolutionTest {
         Payment payment = service.createPaymentIntent(stack.command("k1"));
         assertThat(payment.getStatus()).isEqualTo(PaymentStatus.SUCCEEDED);
 
-        Payment resolved = stack.resolution.resolve(payment.getPaymentNo(), ChannelResult.success("x"));
+        Payment resolved = stack.resolution.resolve(payment.getPaymentNo(), ChannelPayStatus.SUCCESS, "x", null);
         assertThat(resolved.getStatus()).isEqualTo(PaymentStatus.SUCCEEDED);
         assertThat(stack.order.succeededRequests).hasSize(1); // 未产生新的成功事实
     }

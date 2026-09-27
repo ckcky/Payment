@@ -354,7 +354,72 @@
       ⇒ 测试栈可直接把它当网关的渠道单服务用（无需适配器）。
     - **验证**：`payment-service` **542 / 0F / 0E**；全仓 `./mvnw -B clean test` =
       **18/18 模块 BUILD SUCCESS / 1172 用例 / 0F / 0E / 0 skipped**（= T15 后基线，零回归）。
-- [ ] T17 `payment/application/`：实现 PaymentResultPort，统一支付/退款结果、终态吸收、账本、订单和消息通知。依赖：T06/T16。追溯：FR-006，INV-002/004/006。
+- [x] T17 `payment/application/`：实现 PaymentResultPort，统一支付/退款结果、终态吸收、账本、订单和消息通知。依赖：T06/T16。追溯：FR-006，INV-002/004/006。
+  - **目标（本 Task 的真实增量）**：`PaymentResultPort` / `DefaultPaymentResultPort` 已由 spec 037 / T5 建立，
+    故 T17 的增量不是「新建端口」，而是**统一支付 / 退款的入向结果口径**——让 Payment 域<b>不再出现</b>
+    渠道域内部件 `ChannelResult`，使 ADR-0084 plan §2「Payment 可依赖 `channel.application.port.ChannelGateway`
+    与共享 DTO；<b>禁止</b>依赖 Channel 的其他 application 类型」从「靠人守」变成「编译期事实」。
+    终态吸收 / 账本 / 订单通知 / MQ 的既有编排**一条不动**，只换入参口径。
+  - **入参形状定案**：`(String paymentNo, ChannelPayStatus|ChannelRefundStatus status, String channelReference, String reason)`
+    —— 与既有 `ChannelResult` 的三个派生量（`status()` / `channelReference()` / `reason()`）**1:1**，
+    故 `ChannelResult.fromNotified(status, ref, reason)` 的翻译在两条路径上**逐字等价**
+    （回调路径「通信」必然成功 ⇒ `transportCode` 恒 SUCCESS、`errorType` 由三档结论唯一派生，落库事实不变）。
+    支付与退款刻意用**两个**枚举（`ChannelPayStatus` / `ChannelRefundStatus`），与 `ChannelResult` 既有两个
+    `fromNotified` 重载同构，不合并。
+  - **渠道单收敛的门面化（关键设计收口）**：新增
+    `ChannelGateway.convergeChannelOrder(channelNo, status, channelReference, reason, retries) → String channelCode`
+    —— 渠道单的载入 / 收敛 / 落库收在渠道域内，并把 `channel_orders.channel_code` 的**权威值**回带
+    （账本记账需要渠道身份；让调用方回读渠道单或依赖回调报文自报的渠道码都会引入第二个事实源）。
+    此举把 Payment 侧原先「持 `ChannelOrderService` + 读 `ChannelOrder#getChannelCode`」两处越界一并消除。
+    **登记在案：这是门面方法的扩充**（不在停工条件内——未改公共 API 路径、未改领域模型 / 状态机 /
+    服务边界 / 数据库结构），理由与边界论证写在 `ChannelGateway#convergeChannelOrder` 的 javadoc 与
+    `DefaultChannelGateway` 类注释里。
+  - **`ChannelOrderService` 加默认方法而非改签名**：
+    `default ChannelOrder converge(String channelNo, ChannelPayStatus status, String channelReference, String reason, int retries)`
+    内部调既有 `converge(String, ChannelResult, int)`。**生产实现与内存桩零改动**（`ChannelOrderServiceImpl`
+    与 `InMemoryChannelOrderRepository` 一行未动）——重载解析在编译期完成，不改任何既有行为。
+  - **`RefundAttemptSettlementGateway` 改 4 参签名**：`(String paymentNo, String channelReference,
+    ChannelRefundStatus status, String reason)` —— 刻意让入参能直接从 `ChannelResult` 的三个访问器喂进来，
+    避免为了「不引入 `ChannelResult`」而多造一个中间类型。
+  - **装配环：新边闭合了环 ⇒ `@Lazy` 打断（登记在案，非既有缺陷，是本 Task 的设计后果）**：
+    `PaymentResultProcessor` 新增 `ChannelGateway` 依赖后闭合了
+    `paymentResultProcessor → defaultChannelGateway → springChannelRegistry → 渠道插件 → PaymentResultPort
+    → paymentCallbackService → paymentResultProcessor`。环上每条边都是设计要求的
+    （Payment→Channel 是正向边界 FR-007；Channel→`PaymentResultPort` 是唯一允许的反向入向端口 FR-012 / INV-2），
+    故**不能靠删边消除**，只能在装配期把「用到才解析」的那段延后：`PaymentResultProcessor` 只在运行时
+    （`applyAndNotify`）用门面，装配期用不到 ⇒ 生产主构造的 `channelGateway` 参数加 `@Lazy`，
+    **不改变任何运行语义**。处置与 `RefundResultProcessor` 对 `PaymentRefundGateway` 的 `@Lazy` 同因同法。
+    实测：未加 `@Lazy` 时 20 个 `@SpringBootTest` 用例全部 `BeanCurrentlyInCreationException` 失败。
+  - **生产改动半径（19 个文件）**：渠道侧 3 个——`ChannelOrderService`（默认方法）、
+    `port/ChannelGateway`（门面方法）、`DefaultChannelGateway`（实现）；
+    支付侧 16 个——`PaymentResultProcessor`、`PaymentResultApplier`、`PaymentPersistence`、
+    `PaymentCallbackService`、`PaymentUnknownResolutionService`、`port/DefaultPaymentResultPort`、
+    `refund/RefundResultProcessor`、`refund/RefundRpcCallbackService`、`refund/RefundAttemptSettlementGateway`、
+    `refund/RefundApplicationService`、`refund/RefundUnknownQueryScheduler`、`RefundAttemptSettlementService`、
+    `reliability/ChannelQueryService`、`infra/client/LocalRefundAttemptSettlementGateway`、
+    `api/PaymentController`、`api/dto/ResolveRequest`（`toResult()` → `toStatus()`）。
+    删除 `ChannelResult` 在 Payment 侧的全部 import。
+  - **刻意保留到 T18 的项（登记在案）**：`PaymentRefundService` 的 `TODO(T18)`；
+    `RefundUnknownQueryScheduler` / `ChannelQueryService` 里 `channelGateway.query(...)` 的**出向**契约
+    （`ChannelQueryCommand/Snapshot`、`ChannelRefundCommand/Receipt` 口径迁移）；`RefundFactsService` /
+    `PaymentFactsService` 对 `ChannelOrderRepository`（channel.domain）的直接依赖——三者都属 T18
+    「退款 / UNKNOWN 查询 / 事实抽取」的口径迁移范围，本轮只做**入向结果**。
+  - **测试适配（18 个文件，既有断言语义逐条保留、零断言放宽）**：三类机械模式——
+    ① `new PaymentResultProcessor(payments, attempts, order)` → 传入 `ChannelGateway`
+    （`PaymentTestStack` 新增 `gateway` 字段：`new DefaultChannelGateway(null, null, null, attempts, fastRetryPolicy())`，
+    无注册表因为收敛只需渠道单服务；`PaymentMetricsTest` / `TerminalConflictTest` / `ReliabilityMetricsTest` /
+    `ChannelQueryTest` 各自装配，`ReliabilityMetricsTest` 用**独立**门面避免与扣款路径夹具互扰）；
+    ② `applyAndNotify` / `handleCallback` / `resolve` / `convergeRefundAttempt` / `handleChannelCallback` /
+    `convergeToTerminal` 的实参按新形状展开（`ChannelResult.success(r)` → `SUCCESS, r, null`；
+    `businessFailure(r, reason)` → `FAILURE, r, reason`；`businessUnknown(reason)` → `UNKNOWN, null, reason`）；
+    ③ `ChannelCallbackSecurityTest` 的 Mockito `verify` 由 2 参改 4 参，`ArgumentCaptor` 拆成
+    「状态 + 渠道引用」两个（原「body 可重复读」的结构性断言**加强**为同时钉住状态与引用）。
+    `PaymentCallbackPathParityTest` 的 `@DisplayName` / 注释里对 `ChannelResult` 的指称改为
+    「渠道三档结论」（测试已不再引用该类型，文字随之对齐）。
+  - **验证**：`payment-service` **542 / 0F / 0E / 0 skipped**（surefire XML 计数口径）；
+    全仓 `./mvnw -B clean test` = **18/18 模块 BUILD SUCCESS / 1172 用例 / 0F / 0E / 0 skipped**
+    —— 与 T15 / T16 后基线**逐位相同**，零回归。唯一 `[ERROR]` 行仍是已知环境噪声
+    （`Surefire is going to kill self fork JVM`）。
 - [ ] T18 `payment/application/`、`payment/infra/`：迁移退款、UNKNOWN 查询/重试、限额、挂账重放、MQ、Feign 和配置；所有渠道调用经 ChannelGateway。依赖：T16/T17。追溯：FR-003/012，INV-005/006/007。
 - [ ] T19 `payment/api/`：重建支付、退款、查询、显式 resolve 和事实端点；每 Controller 调单一 facade。依赖：T16/T18。追溯：FR-009/011，INV-010。
 

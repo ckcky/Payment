@@ -6,6 +6,7 @@ import com.payment.payment.application.PaymentResultProcessor;
 import com.payment.payment.application.PaymentUnknownResolutionService;
 import com.payment.channel.application.ChannelResult;
 import com.payment.channel.application.ChargeRequest;
+import com.payment.channel.application.DefaultChannelGateway;
 import com.payment.channel.application.PaymentChannel;
 import com.payment.channel.application.QueryStatusRequest;
 import com.payment.channel.application.RefundRequest;
@@ -67,7 +68,9 @@ class ChannelQueryTest {
 
         Harness() {
             PaymentResultProcessor processor =
-                    new PaymentResultProcessor(payments, attempts, order);
+                    new PaymentResultProcessor(payments,
+                            new DefaultChannelGateway(null, null, null, attempts,
+                                    PaymentTestStack.fastRetryPolicy()), order);
             PaymentUnknownResolutionService resolution = new PaymentUnknownResolutionService(
                     payments, processor, new NoopBusinessMetrics(), new StructuredAuditLogger());
             queryService = new ChannelQueryService(payments, channel, resolution, config,
