@@ -20,6 +20,12 @@ REDIS_CONTAINER="${REDIS_CONTAINER:-payment-redis}"
 db_mysql() { docker exec -i "$MYSQL_CONTAINER" mysql -uroot -proot "$@"; }
 redis_cli() { docker exec "$REDIS_CONTAINER" redis-cli "$@"; }
 
+# spec 041 / T20（SC-012）：清库前先过环境守卫——非开发环境拒绝执行。
+# 本脚本会 TRUNCATE 8 个业务库，属不可逆操作，必须挡在预发/生产之外。
+# shellcheck source=../lib-destructive-guard.sh
+source "$ROOT_DIR/deployment/lib-destructive-guard.sh"
+guard_destructive_operation "demo/reset.sh" "${MYSQL_HOST:-}"
+
 SCHEMA_DIR="$ROOT_DIR/deployment/schema"
 # Feature 015（ADR-0064）后 refund 库已退役，退款表在 payment 库内，随 payment 一起清
 DATABASES=(catalog "order" payment fulfillment entitlement reconciliation settlement ledger)

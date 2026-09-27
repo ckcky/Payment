@@ -20,7 +20,29 @@ truncate-transactional.py —— 演示环境「轻度复位」：只清空事�
 注意：本脚本会关闭外键检查以绕过 TRUNCATE 的顺序约束，执行期间不要并发写入。
 """
 
+import os
+import sys
+
 import pymysql
+
+# spec 041 / T20（SC-012）：清库前先过环境守卫——非开发环境拒绝执行。
+# 本脚本会 TRUNCATE 各库事务表，属不可逆操作，必须挡在预发/生产之外。
+_DEV_ENVS = ('dev', 'demo', 'local', 'test', 'ci')
+_HOST = os.environ.get('MYSQL_HOST', 'localhost')
+_ENV = os.environ.get('PAYMENT_ENV', '')
+_LOCAL_HOSTS = ('', 'localhost', '127.0.0.1', '::1')
+if os.environ.get('PAYMENT_DESTRUCTIVE') == '1':
+    print(f'[guard] WARN：PAYMENT_DESTRUCTIVE=1 —— 已人工放行破坏性操作（host={_HOST}）', file=sys.stderr)
+elif _ENV and _ENV not in _DEV_ENVS:
+    sys.exit(f"[guard] 拒绝执行 truncate-transactional.py：PAYMENT_ENV='{_ENV}' 不是开发环境"
+             f"（允许：{' '.join(_DEV_ENVS)}）。本脚本会不可逆地 TRUNCATE 业务表；"
+             f"spec 041 §非目标禁止真实环境清库。若确为一次性环境，请显式设置 PAYMENT_DESTRUCTIVE=1 重跑。")
+elif _HOST not in _LOCAL_HOSTS:
+    sys.exit(f"[guard] 拒绝执行 truncate-transactional.py：目标 MySQL 主机 '{_HOST}' 不是本地回环。"
+             f"本脚本会 TRUNCATE 该实例上的业务表，禁止指向共享或生产实例。"
+             f"若确为一次性环境，请显式设置 PAYMENT_DESTRUCTIVE=1 重跑。")
+else:
+    print(f'[guard] OK：truncate-transactional.py（env={_ENV or "<未设置>"}，host={_HOST}）')
 
 # (db, [tables]) —— 只列事务表；主数据表（如 ledger.accounts、catalog 的字典表）不在此列。
 # 注意：Feature 015（ADR-0064）后 refund 库已退役，退款 4 表全部位于 payment 库。
@@ -46,7 +68,7 @@ plan = {
     'ledger': ['ledger_entries', 'postings'],
 }
 
-conn = pymysql.connect(host='localhost', port=3306, user='root', password='root', connect_timeout=5)
+conn = pymysql.connect(host=_HOST, port=3306, user='root', password='root', connect_timeout=5)
 cur = conn.cursor()
 cur.execute(
     "SELECT schema_name FROM information_schema.schemata "

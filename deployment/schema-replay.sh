@@ -27,6 +27,13 @@ BASELINE_FILE="$SCHEMA_DIR/baseline/033.sql"
 WORKDIR="$(mktemp -d /tmp/schema-replay.XXXXXX)"
 trap 'rm -rf "$WORKDIR"' EXIT
 
+# spec 041 / T20（SC-012）：本脚本会 DROP 目标实例上的**全部**用户库，属不可逆操作。
+# 守卫口径：非开发环境（PAYMENT_ENV）或非本地回环主机一律拒绝——挡住对准共享/生产实例的误跑。
+# CI 传 127.0.0.1 ⇒ 放行；本地 docker run 临时实例同理。
+# shellcheck source=lib-destructive-guard.sh
+source "$HERE/lib-destructive-guard.sh"
+guard_destructive_operation "schema-replay.sh" "$HOST_ARG"
+
 client() {
   MYSQL_PWD="$PASS_ARG" mysql --protocol=tcp -h "$HOST_ARG" -P "$PORT_ARG" -u "$USER_ARG" \
     --default-character-set=utf8mb4 "$@"

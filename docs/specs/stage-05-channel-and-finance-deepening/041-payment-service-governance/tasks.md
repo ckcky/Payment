@@ -311,13 +311,55 @@
     （= T14 后基线 1169 + 新增 3）。`payment-service` **542**（539 + 3）。
     日志中 `NoSuchBeanDefinition` / `ConflictingBeanDefinition` **零命中**（MapperScan 搬迁正确）。
 - [ ] T16 `payment/application/`：实现创建支付，仅经 ChannelGateway 调渠道并应用结果。依赖：T06/T14/T15。追溯：FR-002，INV-003/004/005/006。
+  - **提交① 已完成（`c371a46`）**：支付单改持**业务单号** `channel_no`（原 `current_attempt_id` 数值主键）——
+    `Payment.currentChannelNo(String)` + `Payment.start(String channelNo)`；`PaymentEntity` 加
+    `@TableField("channel_no")`（字段名 `currentChannelNo` 会被 MyBatis-Plus 推导成 `current_channel_no`，
+    与实列不符 ⇒ 必须显式覆盖）；`PaymentPersistence.attachChannelOrder(Long, String)`；
+    渠道域补 `ChannelOrderService.converge(String channelNo, ChannelResult, int)` /
+    `requireByChannelNo(String)`；4 处调用点（`PaymentApplicationService` / `PaymentResultProcessor:153` /
+    `TimeoutScanner` / `PaymentFactsService`）改按 `currentChannelNo` + `findByChannelNo` 取渠道单。
+    schema 部分与 T20 合并落地（见 T20 记录）。
+  - **提交② 待做**：`ChannelGateway` 三方法改说 common-dto 的 6 个现成契约
+    （`ChannelPayCommand` / `ChannelRefundCommand` / `ChannelQueryCommand` →
+    `ChannelPayReceipt` / `ChannelRefundReceipt` / `ChannelQuerySnapshot`），开单/收敛下沉为网关模板方法，
+    回执回带 `channelNo`；清理 payment 侧对 channel 内部件（`ChargeRequest` / `RefundRequest` /
+    `QueryStatusRequest` / `ChannelResult`）的依赖。
+    ⚠️ `ChannelPayReceipt` 加 `channelNo` 分量会**触碰 common-dto 共享契约**——
+    动手前必须先核对 `ChannelContractTest` 哪些断言会变；若断言必须改则停下报告（项目红线）。
 - [ ] T17 `payment/application/`：实现 PaymentResultPort，统一支付/退款结果、终态吸收、账本、订单和消息通知。依赖：T06/T16。追溯：FR-006，INV-002/004/006。
 - [ ] T18 `payment/application/`、`payment/infra/`：迁移退款、UNKNOWN 查询/重试、限额、挂账重放、MQ、Feign 和配置；所有渠道调用经 ChannelGateway。依赖：T16/T17。追溯：FR-003/012，INV-005/006/007。
 - [ ] T19 `payment/api/`：重建支付、退款、查询、显式 resolve 和事实端点；每 Controller 调单一 facade。依赖：T16/T18。追溯：FR-009/011，INV-010。
 
 ## 4. Schema、调用方、清理与交付
 
-- [ ] T20 `deployment/schema/`、`deployment/test-infra/`：重建 payment DDL、基线、H2/真库 replay 与开发环境清库保护。依赖：T08/T15。追溯：FR-012，INV-001/004。验收：双路径 replay，非开发环境拒绝。
+- [x] T20 `deployment/schema/`、`deployment/test-infra/`：重建 payment DDL、基线、H2/真库 replay 与开发环境清库保护。依赖：T08/T15。追溯：FR-012，INV-001/004。验收：双路径 replay，非开发环境拒绝。
+  - **DDL / 基线（spec 041 口径）**：
+    - `03-payment-schema.sql` + H2 镜像 `payment-service/src/test/resources/schema.sql`：
+      `payments.current_attempt_id BIGINT` → `channel_no VARCHAR(32) NULL`（ADR-0063：跨域标识一律业务单号）。
+    - 新建增量 `deployment/schema/041-payments-channel-no.sql`（`information_schema` 守卫 + `PREPARE`，幂等）：
+      仅当缺列时 `ADD COLUMN channel_no VARCHAR(32) NULL AFTER status`；仅当存在时 `DROP COLUMN current_attempt_id`。
+      **`AFTER status` 不可省**：路径 B 快照含 `ordinal_position`，增量加列不带位置会让 S_A≠S_B。
+    - `041-channel-orders-rename.sql` 补步骤 ②：清理「新旧并存且旧表 0 行」的空壳 `payment_attempts`
+      （非空只打提示、**拒绝**自动删除）——修正**既有**的路径 A 幂等自检红（非本次引入：第三次「全量+增量」时
+      `03` 按旧名建出空壳，而 ① 因 `channel_orders` 已存在而 no-op ⇒ 新旧并存）。
+    - `demo/reset.sh` 登记新脚本（漏放则存量卷 `payments` 缺 `channel_no`、多出 `current_attempt_id`，
+      支付单读写全部报 `Unknown column`）；`demo/truncate-transactional.py` 新旧表名并列；
+      `demo/README.md`、`fixtures/audit/audit-faults.sql` 对齐。
+  - **清库保护（SC-012「非开发环境拒绝」）**：新建 `deployment/lib-destructive-guard.sh`，提供
+    `guard_destructive_operation <script> [<mysql-host>]`；三处破坏性入口全部接入——
+    `demo/reset.sh`、`demo/truncate-transactional.py`、`schema-replay.sh`。
+    口径：`PAYMENT_ENV` 显式声明为非开发（`prod/production/staging/stg/uat/pre/online`）
+    或目标主机非本地回环（`localhost/127.0.0.1/::1`）⇒ **exit 1**；
+    `PAYMENT_ENV` 未设置或属 `dev|demo|local|test|ci` ⇒ 放行；`PAYMENT_DESTRUCTIVE=1` 为**留痕**逃生舱（打 WARN）。
+    CI 传 `127.0.0.1` ⇒ 放行，不影响 `schema.yml`。
+  - **验证（实测）**：`bash deployment/schema-lint.sh` = 全部通过（L-1/L-2/L-3）；
+    `bash deployment/schema-replay.sh 127.0.0.1 <docker临时实例> root root`
+    = **EXIT=0** / `S_A == S_A'`（幂等自检通过）/ `S_A == S_B`（双路径一致）/ **678 行**结构事实；
+    结构实证：`payments` 第 10~14 列为 `attempt_seq / status / channel_no(varchar(32),YES) / failure_reason /
+    query_attempts`；全库扫 `payment_attempts` **0 行**（旧表已消除）。
+    守卫五口径实测：默认放行 / `PAYMENT_ENV=prod` 拒绝 / `PAYMENT_ENV=demo` 放行 / 远端主机拒绝 /
+    `PAYMENT_DESTRUCTIVE=1` WARN 放行；三脚本 `bash -n` 通过，`truncate-transactional.py` `py_compile` 通过。
+  - **第四道门禁（live e2e `deployment/e2e-tests/run.sh`）未跑**：按纪律「只跑单测，不起全链路」，留给 T28。
 - [ ] T21 `payment-service` API 契约测试：替换全部 HTTP 端点并删除旧 Controller/DTO/路径。依赖：T12/T13/T19。追溯：FR-011/013，INV-010。
 - [ ] T22 `order-service/`、`reconciliation-service/`、`fulfillment-service/`、`entitlement-service/`：迁移 Feign/HTTP 调用方。依赖：T21。追溯：FR-011。验收：调用方契约测试。
 - [ ] T23 `deployment/mock-channel-web/`、`deployment/e2e-tests/`、`deployment/demo/`、`deployment/performance/`：迁移 API 调用、回调和演示脚本。依赖：T21。追溯：FR-011/015。
