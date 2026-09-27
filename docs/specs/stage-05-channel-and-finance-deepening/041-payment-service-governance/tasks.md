@@ -420,7 +420,103 @@
     全仓 `./mvnw -B clean test` = **18/18 模块 BUILD SUCCESS / 1172 用例 / 0F / 0E / 0 skipped**
     —— 与 T15 / T16 后基线**逐位相同**，零回归。唯一 `[ERROR]` 行仍是已知环境噪声
     （`Surefire is going to kill self fork JVM`）。
-- [ ] T18 `payment/application/`、`payment/infra/`：迁移退款、UNKNOWN 查询/重试、限额、挂账重放、MQ、Feign 和配置；所有渠道调用经 ChannelGateway。依赖：T16/T17。追溯：FR-003/012，INV-005/006/007。
+- [x] T18 `payment/application/`、`payment/infra/`：迁移退款、UNKNOWN 查询/重试、限额、挂账重放、MQ、Feign 和配置；所有渠道调用经 ChannelGateway。依赖：T16/T17。追溯：FR-003/012，INV-005/006/007。
+  - **目标（本 Task 的真实增量）**：T16 已把 `pay` 一条链下沉进网关，T17 已统一**入向**结果口径。
+    T18 的增量是**出向**契约迁移与**旁路包收拢**——而这两件事在实施中被判定为**同一件事**：
+    `payment/application` 里有 8 个类直接持有 `channel.domain.ChannelOrderRepository`（读渠道单、
+    写退款尝试行），违反 INV-003。要把它们挪进四层，必须先把「读渠道单事实」变成门面能力；
+    否则挪包只是把违规换一个位置。故拆为两批提交，语义上不可分。
+  - **① 出向退款/查询契约迁移到 common-dto（commit `d1ece94`）**
+    - `ChannelGateway#refund/query` 由「渠道域内部件入参」（`RefundRequest` / `QueryStatusRequest`）
+      改为 common-dto 契约（`ChannelRefundCommand` / `ChannelQueryCommand` →
+      `ChannelRefundReceipt` / `ChannelQuerySnapshot`），并保留 2 个单参 default 方法。
+    - `DefaultChannelGateway` 内做**薄委托 + 契约翻译**：插件看到的仍是渠道域内部件
+      （INV-009 插件接口零变化）；`toQuerySnapshot` 的金额/币种恒 `null`（契约本就不承诺）。
+    - 三个调用点迁移：`ChannelQueryService`、`RefundUnknownQueryScheduler`、`PaymentRefundService`。
+      `RecordedTarget` 增第 4 分量 `channelNo`；`ChannelQuerySnapshot.status` 是
+      `ChannelPayStatus`，退款查询侧按**枚举值**映射到 `ChannelRefundStatus`——唯一需要跨口径翻译的调用点。
+    - `ChannelOrderService` 新增默认方法 `recordRefundAttempt(..., ChannelRefundStatus, ...)`
+      承接跨域口径：生产实现与内存桩**零改动**。
+    - 顺带修正既有缺陷（登记在案）：`PaymentRefundService` 补 `effective.getChannelReference()`
+      （spec 030 / FR-106）与 `receipt.channelTransactionId()` 回填。
+    - 断言影响：仅 `ChannelGatewayTest` 2 个用例改说 common-dto（`ChannelRefundCommand` 用完整
+      10 参构造），断言语义逐字保留。
+  - **② 渠道单事实经门面回带 + 旁路包收进双域四层（commit `c651709`）**
+    - **新增 2 个 common-dto 契约**：`ChannelTarget`（渠道单事实载体：渠道单号/支付单号/渠道码/
+      渠道引用/发起时间/落库模态，六者同源取自同一条渠道单行）；`ChannelRouteContext`
+      （从 `channel.application.RouteContext` **改名迁入**，字段与 `auto()` / `hasRequestedCode()`
+      逐字保留、行为零变化，旧类删除）。
+    - **门面扩充 8 个方法**（选择规则与 INV 依据写入各自 javadoc）：`recordedPayTarget` /
+      `effectivePayTarget` / `recordedRefundTarget` / `succeededRefundTarget` / `channelOrderTarget` /
+      `recordedPayChannelReferences` / `recordRefundChannel` / `convergeRefundChannel`。
+    - **`RefundChannelConvergence` 迁域**：`payment.application.RefundAttemptSettlementService`
+      → `channel.application.RefundChannelConvergence`（静态无状态，依赖只有 `ChannelOrderService`）。
+      判据：「在渠道单里找出本次结果对应的那一行并收敛」100% 是**渠道单语义**——匹配规则、
+      未收敛态集合、回填渠道引用的时机，没有一条与资金动作域有关；它原先落在 `payment.application`
+      只因 `channel_orders` 曾被当作「支付单的附属记录」。同时删除 payment 侧自造的
+      `RefundAttemptSettlementGateway` + `LocalRefundAttemptSettlementGateway`（含 `@Component`）。
+    - **旁路包四层落点表**（28 文件 `git mv`，34 文件包声明/import 改写）：
+
+      | 原路径 | 新路径 |
+      |---|---|
+      | `posting/api/PendingPostingAdminController` | `payment/api/PendingPostingAdminController` |
+      | `posting/application/*`（5 个） | `payment/application/posting/*` |
+      | `posting/infra/*`（2 个） | `payment/infra/posting/*` |
+      | `payment/mq/PaymentEventPublisher`、`PaymentMqHandlers` | `payment/application/mq/*` |
+      | `payment/mq/PaymentMqConfig` | `payment/infra/mq/PaymentMqConfig` |
+      | `payment/limit/application/*`（9 个） | `payment/application/limit/*` |
+      | `payment/limit/infra/*`（2 个） | `payment/infra/limit/*` |
+      | `payment/limit/web/LimitController` | `payment/api/LimitController` |
+      | `payment/web/{ResolveAuthorizationInterceptor, InternalServiceAuthInterceptor, WebConfig}` | `payment/api/*` |
+      | `payment/web/CachedBodyHttpServletRequest` | `channel/infra/CachedBodyHttpServletRequest` |
+      | `channel/web/ChannelCallbackSignatureFilter` | `channel/infra/ChannelCallbackSignatureFilter` |
+
+      新建 `channel.infra.ChannelCallbackWebConfig` 承接回调验签过滤器 + `RoutingProperties`
+      （改造前挂在 `payment.api.WebConfig` 上 = **Payment 侧配置渠道域的 HTTP 入口与配置**，
+      违反 ADR-0084 plan §2）；`payment.api.WebConfig` 只剩本域两个拦截器。
+      `PaymentApplication.scanBasePackages` 去掉 `com.payment.posting`。空目录全部清除，
+      `payment-service/src/main/java/com/payment` 下只剩 `channel` 与 `payment` 两个顶层包。
+    - **装配环（本 Task 的第 2 条 `@Lazy`）**：`DefaultPaymentResultPort` 的 `ChannelGateway` 参数加
+      `@Lazy`，闭合 `defaultPaymentResultPort → defaultChannelGateway → springChannelRegistry →
+      alipayChannelAdapter →(setPaymentResultPort)→ defaultPaymentResultPort`。环上每条边都是设计要求的
+      （Payment→Channel 是正向边界 FR-007；Channel→`PaymentResultPort` 是唯一允许的反向入向端口
+      FR-012 / INV-2），**不能靠删边消除**，只能在装配期把「用到才解析」的那段延后
+      （本类只在回调处理时用门面）。处置与 `RefundResultProcessor` 同因同法。
+    - **测试适配（17 文件，既有断言语义逐条保留、零断言放宽）**：4 处 `DefaultPaymentResultPort`
+      构造的 `attempts` → `PaymentTestStack.gatewayOver(attempts)`；`PaymentAutoRefundServiceTest`
+      改新签名 + 门面参数 + 删掉的本地收敛实现；`RefundMetricsTest` 的 lambda 收敛桩 →
+      空渠道单仓储上的门面；`ChannelGatewayTest` 补 `ChannelRouteContext` import；
+      `RefundTestStack` 的 `RecordingAttemptSettlementGateway` → `RecordingChannelGateway`
+      （`extends DefaultChannelGateway`，只覆写 `convergeRefundChannel`，`Call` record 逐字保留）；
+      `ChannelQueryTest` / `ReliabilityMetricsTest` 的渠道码 `"mock"` → `"MOCK"`（**断言语义不变**：
+      `requireRegistered` 先验校验要求事实一致，改造前靠 `fallbackChannelCode.toUpperCase()` 隐式对齐，
+      现在改为事实对齐）。
+    - 可见性放宽（登记在案）：`PaymentMqHandlers#onOrderCancelled` / `paymentSucceededChecker` /
+      `refundResultChecker` 由包级私有放宽为 `public`（装配点从同包变为跨 `application.mq` / `infra.mq` 两层）。
+  - **③ 装配环 `@Lazy` 全面排查（实证，非推理）**：对全仓 4 个 `@Lazy` 注入点逐个「摘掉 → 跑
+    `PaymentApplicationTests.contextLoads` → 还原」，结果**全部 NECESSARY**——每个摘掉都复现
+    `BeanCurrentlyInCreationException: Error creating bean with name 'defaultChannelGateway'`：
+    `DefaultPaymentResultPort#channelGateway`（本次新增）、`PaymentResultProcessor#channelGateway`、
+    `RefundResultProcessor#channelGateway`、`RefundResultProcessor#paymentRefundGateway`。
+    即：4 个 `@Lazy` 构成**最小必要集**，无冗余、无遗漏。
+    （排查脚本本身踩到本仓已知坑：`-pl payment-service` 不带 `-am` ⇒ 从本地仓库解析到旧
+    `common-dto` ⇒ `cannot find symbol` 假错，会误判为「非装配环」；已加 `-am` 后结论才成立。）
+  - **④ 死代码清理**：`PaymentRefundService` 的 `resolveEffectiveChannelCode` / `findEffectiveAttempt` /
+    `recordRefundChannelAttempt`、`ChannelQueryService` 的 `fallbackChannelCode` 与内联 `RecordedTarget`、
+    `RefundUnknownQueryScheduler` 的 `attemptRepository`、`RefundApplicationService` 的死 import
+    `com.payment.channel.application.ChannelResult` 全部删除。对本次改写的 15 个文件做
+    「未使用 import」扫描，零命中。
+  - **验证**：`payment-service` **78 文件 / 542 用例 / 0F / 0E / 0 skipped**（surefire XML 计数口径）；
+    全仓 `./mvnw -B clean test` = **18/18 模块 BUILD SUCCESS / 1172 用例 / 0F / 0E / 0 skipped**
+    —— 与 T17 后基线**逐位相同**，零回归。唯一 `[ERROR]` 行仍是已知环境噪声
+    （`Surefire is going to kill self fork JVM`）。
+  - **登记在案（本次未动，属 T25 / T27）**：① `deployment/architecture-tests/ServiceBoundaryTest` 的
+    `LEGACY_GATEWAY_TO_PAYMENT_DEPENDENCIES` 白名单条目
+    `com.payment.channel.web.ChannelCallbackSignatureFilter` 已成**死条目**（该类迁到 `channel.infra`
+    后不再依赖 `payment.web`，反向依赖已彻底消失）；`FORBIDDEN_PAYMENT_LAYERS` 里的
+    `com.payment.payment.web..` 亦已无对应包。② `docs/adr/0073-channel-routing.md`、
+    `docs/adr/0076-*.md`、`docs/architecture/diagrams/04-payment-flow.puml/.svg` 中 `RouteContext`
+    旧名需改为 `ChannelRouteContext`（本次仅类名 + 包名迁移，行为零变化）。
 - [ ] T19 `payment/api/`：重建支付、退款、查询、显式 resolve 和事实端点；每 Controller 调单一 facade。依赖：T16/T18。追溯：FR-009/011，INV-010。
 
 ## 4. Schema、调用方、清理与交付
