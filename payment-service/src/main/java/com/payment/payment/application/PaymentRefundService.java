@@ -8,12 +8,12 @@ import com.payment.common.dto.rpc.PaymentAmountQueryRequest;
 import com.payment.common.dto.rpc.PaymentAmountQueryResponse;
 import com.payment.common.dto.rpc.RefundAttemptRequest;
 import com.payment.common.dto.rpc.RefundAttemptResponse;
+import com.payment.common.dto.channel.ChannelRefundCommand;
+import com.payment.common.dto.channel.ChannelRefundReceipt;
 import com.payment.channel.application.ChannelOrderService;
 import com.payment.channel.application.ChannelOrderServices;
 import com.payment.channel.application.port.ChannelGateway;
-import com.payment.channel.application.ChannelResult;
 import com.payment.channel.application.PaymentChannel;
-import com.payment.channel.application.RefundRequest;
 import com.payment.payment.domain.Payment;
 import com.payment.channel.domain.ChannelOrder;
 import com.payment.channel.domain.ChannelOrderRepository;
@@ -106,20 +106,28 @@ public class PaymentRefundService {
         // spec 030 / FR-153（T64）：退款是<b>反向路径</b>——没有入站 HTTP 请求，染色 ThreadLocal 为空。
         // 必须用<b>落库的模态</b>（生效 attempt 行的 channelMode）包裹渠道调用；
         // 不包裹的话，沙箱支付单的退款会退化成走 mock 渠道——原渠道的钱根本没退。
-        // spec 037 / T4：解析与调用都收进门面（`refund` 按 request.channelCode() 精确解析）。
+        // spec 037 / T4：解析与调用都收进门面（`refund` 按 command.channelCode() 精确解析）。
         // spec 037 / T5b（FR-013）：模态的**施加**也收进门面（网关域）——本类只把
         // 「这一笔当初记的是哪种模态」交给门面，不再自己读染色上下文。
-        ChannelResult result = channelGateway.refund(channelCode, effective.getChannelMode(),
-                new RefundRequest(request.paymentNo(), request.refundNo(),
-                        request.amountMinor(), request.currencyCode(), channelCode));
+        // spec 041 / T18：契约改为 common-dto 的 ChannelRefundCommand / ChannelRefundReceipt。
+        // ⚠️ 登记在案（本 Task 修正的既有缺陷，spec 030 / FR-106）：改造前这里走
+        // RefundRequest 的 5 参兼容构造 ⇒ channelTransactionId 恒 null。而
+        // ChannelRefundCommand 明确要求真实渠道 MUST 带渠道交易号（退款是对原支付的操作，
+        // 渠道靠原交易号定位原单），stripe / wechat / alipay 三个真实插件都会因 null 直接拒绝退款。
+        // 生效 attempt 行的 channel_reference 正是「原交易的渠道交易号」，故此处补上。
+        // mock 路径不使用该字段（自己铸造 refund-ref），故既有断言零影响。
+        ChannelRefundReceipt receipt = channelGateway.refund(new ChannelRefundCommand(
+                effective.getChannelNo(), request.paymentNo(), request.refundNo(),
+                request.amountMinor(), request.currencyCode(), channelCode,
+                effective.getChannelReference(), null, null, null), effective.getChannelMode());
         // D2（spec 018）：REFUND 尝试记所属支付单金额（payment 金额），而非退款金额（request.amountMinor）
-        recordRefundChannelAttempt(payment, request, channelCode, result);
-        String mappedStatus = switch (result.status()) {
+        recordRefundChannelAttempt(payment, request, channelCode, receipt);
+        String mappedStatus = switch (receipt.status()) {
             case SUCCESS -> "SUCCEEDED";
             case FAILURE -> "FAILED";
             case UNKNOWN -> "UNKNOWN";
         };
-        return new RefundAttemptResponse(request.refundNo(), mappedStatus, result.channelReference());
+        return new RefundAttemptResponse(request.refundNo(), mappedStatus, receipt.channelTransactionId());
     }
 
     /**
@@ -177,12 +185,15 @@ public class PaymentRefundService {
      * {@code "mock"}）；attempt 写操作经渠道层端口 {@link ChannelOrderService}（INV-5）。</p>
      */
     private void recordRefundChannelAttempt(Payment payment, RefundAttemptRequest request,
-                                            String channelCode, ChannelResult result) {
+                                            String channelCode, ChannelRefundReceipt receipt) {
         // FIX-4：退款尝试的「创建 + 收敛 + 落库」整体归渠道层端口（INV-5 写入口唯一）。
         // payment 层只交出资金口径（D2：所属支付单金额，而非退款金额）与权威渠道结果，
         // 不再自己 new / converge / save attempt，也不再自己 catch 重复键——
         // 「重复键意味着什么」需要渠道引用的语义，只有渠道层能答（无条件吸收正是 F5 的伪装来源）。
+        // spec 041 / T18：回执按**跨域口径**（三档结论 + 渠道流水号 + 原因）交给渠道层，
+        // payment 侧不再出现渠道域内部件 ChannelResult。
         channelOrderService.recordRefundAttempt(request.paymentNo(), channelCode,
-                payment.getAmountMinor(), payment.getCurrencyCode(), result);
+                payment.getAmountMinor(), payment.getCurrencyCode(),
+                receipt.status(), receipt.channelTransactionId(), receipt.reason());
     }
 }

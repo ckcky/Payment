@@ -1,11 +1,12 @@
 package com.payment.payment.application.refund;
 
+import com.payment.common.dto.channel.ChannelPayStatus;
+import com.payment.common.dto.channel.ChannelQueryCommand;
+import com.payment.common.dto.channel.ChannelQuerySnapshot;
 import com.payment.common.dto.channel.ChannelRefundStatus;
 import com.payment.common.core.observability.BusinessMetrics;
 import com.payment.common.core.trace.TraceContext;
 import com.payment.channel.application.port.ChannelGateway;
-import com.payment.channel.application.ChannelResult;
-import com.payment.channel.application.QueryStatusRequest;
 import com.payment.payment.application.reliability.ReliabilityConfig;
 import com.payment.channel.domain.ChannelOrder;
 import com.payment.channel.domain.ChannelOrderRepository;
@@ -127,27 +128,31 @@ public class RefundUnknownQueryScheduler {
      */
     private boolean queryOnce(Refund refund) {
         RecordedTarget target = resolveRecordedTarget(refund);
-        QueryStatusRequest queryRequest = new QueryStatusRequest(refund.getPaymentNo(),
-                refund.getTransactionNo(), refund.getIdempotencyKey(), target.channelReference());
+        // spec 041 / T18：查询契约改为 common-dto 的 ChannelQueryCommand / ChannelQuerySnapshot。
         // spec 030 / FR-271：调度线程无入站模态上下文，用**落库的模态**包裹渠道调用
         // spec 037 / T4：解析与调用都经门面（按 target 记录的渠道码精确查询，不选路）
         // spec 037 / T5b（FR-013）：模态的**施加**收进门面（网关域），本类不再读染色上下文
         String channelCode = target.channelCode();
         metrics.counter("refund.query", 1.0, "module", MODULE);
-        ChannelResult result = channelGateway.query(channelCode, target.mode(), queryRequest);
-        if (result.status() == ChannelResult.Status.UNKNOWN) {
+        ChannelQueryCommand queryCommand = new ChannelQueryCommand(target.channelNo(),
+                refund.getPaymentNo(), channelCode, refund.getTransactionNo(),
+                refund.getIdempotencyKey(), target.channelReference());
+        ChannelQuerySnapshot snapshot = channelGateway.query(queryCommand, target.mode());
+        if (snapshot.status() == ChannelPayStatus.UNKNOWN) {
             return false; // 渠道无记录 / 仍不明确：保持 UNKNOWN
         }
-        // spec 041 / T17：结果路径统一说 common-dto 三档结论（query 契约本身的迁移属 T18）。
-        ChannelRefundStatus status = switch (result.status()) {
+        // spec 041 / T18：`ChannelQuerySnapshot.status` 的类型是 `ChannelPayStatus`
+        // （契约名即「支付状态快照」），退款查询复用它，按**枚举值**映射到 `ChannelRefundStatus`
+        // ——两个枚举刻意分离（T17 定案），此处是唯一需要跨口径翻译的调用点。
+        ChannelRefundStatus status = switch (snapshot.status()) {
             case SUCCESS -> ChannelRefundStatus.SUCCESS;
             case FAILURE -> ChannelRefundStatus.FAILURE;
             case UNKNOWN -> ChannelRefundStatus.UNKNOWN;
         };
-        Refund convergedRefund = resultProcessor.apply(refund, status, result.channelReference(),
-                result.reason(), RefundResultProcessor.Source.CHANNEL_QUERY);
+        Refund convergedRefund = resultProcessor.apply(refund, status, snapshot.channelTransactionId(),
+                snapshot.reason(), RefundResultProcessor.Source.CHANNEL_QUERY);
         log.info("退款主动查询收敛 refundNo={} status={} channelRef={}",
-                refund.getRefundNo(), convergedRefund.getStatus(), result.channelReference());
+                refund.getRefundNo(), convergedRefund.getStatus(), snapshot.channelTransactionId());
         return true;
     }
 
@@ -178,12 +183,17 @@ public class RefundUnknownQueryScheduler {
                                 + "; refund query must not pick an arbitrary channel"));
         channelGateway.requireRegistered(attempt.getChannelCode());
         return new RecordedTarget(attempt.getChannelCode(),
-                attempt.getChannelMode(), attempt.getChannelReference());
+                attempt.getChannelMode(), attempt.getChannelReference(), attempt.getChannelNo());
     }
 
-    /** 反向路径调用目标：渠道码 + 落库模态 + 渠道退款流水号（必须同源，见上）。 */
+    /**
+     * 反向路径调用目标：渠道码 + 落库模态 + 渠道退款流水号 + 渠道单业务单号（必须同源，见上）。
+     *
+     * <p>{@code channelNo} 是 spec 041 / T18 新增的第四个分量：{@link ChannelQueryCommand}
+     * 以 {@code channelNo} 为主键（FR-005），同样取自那条 REFUND 尝试行。</p>
+     */
     private record RecordedTarget(String channelCode, com.payment.common.core.dye.DyeMode mode,
-                                  String channelReference) {
+                                  String channelReference, String channelNo) {
     }
 
     /** 扫描期年龄分桶观测（spec 034 §7.2 / T14；label 仅 bucket+module，无单号）。 */

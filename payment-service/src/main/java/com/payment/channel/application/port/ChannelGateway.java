@@ -8,18 +8,19 @@ package com.payment.channel.application.port;
 //   留在 port 接口上，Payment 只见 com.payment.channel.application.port.ChannelGateway，
 //   编译期看不到 DefaultChannelGateway，边界因此成立。代价是 port → impl 的包内反向依赖，
 //   属 Channel 域内部事务，不跨越域边界。
-import com.payment.channel.application.ChannelResult;
 import com.payment.channel.application.ChannelRegistry;
 import com.payment.channel.application.ChannelRouter;
 import com.payment.channel.application.DefaultChannelGateway;
 import com.payment.channel.application.PaymentChannel;
-import com.payment.channel.application.QueryStatusRequest;
-import com.payment.channel.application.RefundRequest;
 import com.payment.channel.application.RouteContext;
 import com.payment.common.core.dye.DyeMode;
 import com.payment.common.dto.channel.ChannelPayCommand;
 import com.payment.common.dto.channel.ChannelPayReceipt;
 import com.payment.common.dto.channel.ChannelPayStatus;
+import com.payment.common.dto.channel.ChannelQueryCommand;
+import com.payment.common.dto.channel.ChannelQuerySnapshot;
+import com.payment.common.dto.channel.ChannelRefundCommand;
+import com.payment.common.dto.channel.ChannelRefundReceipt;
 import com.payment.common.dto.channel.PaymentScene;
 
 import java.util.Optional;
@@ -95,19 +96,37 @@ public interface ChannelGateway {
     ChannelPayReceipt pay(ChannelPayCommand command);
 
     /**
-     * 退款：按<b>调用方给出的</b>渠道码精确解析渠道实现后调用。
+     * 退款（spec 041 / T18 出向契约迁移）：入向说 common-dto 的 {@link ChannelRefundCommand}，
+     * 出向说 {@link ChannelRefundReceipt}。
      *
-     * <p><b>INV-6</b>：退款是反向路径，渠道码来自 {@code channel_orders.channel_code} 已记录的值，
-     * 门面 <b>MUST NOT</b> 重新选路——退款换渠道 = 钱退错地方。</p>
+     * <p><b>INV-6 / INV-007</b>：退款是反向路径，渠道码来自 {@code channel_orders.channel_code}
+     * 已记录的值（即 {@code command.channelCode()}），门面 <b>MUST NOT</b> 重新选路
+     * ——退款换渠道 = 钱退错地方。</p>
+     *
+     * <h3>为什么渠道码在命令里而不是单独一个形参</h3>
+     * <p>与 {@link #pay} 同口径：渠道码是<b>命令的一部分</b>（「去哪家退」与「退哪一笔」不可分）。
+     * 拆成两个形参会造出「用 A 渠道的实现配 B 渠道的单号」这种可表达但无意义的组合。</p>
+     *
+     * @param command 退款指令（{@code channelNo} / {@code paymentNo} / {@code refundNo} /
+     *                {@code channelCode} 必填）
+     * @param mode    本次调用应使用的模态（通常取自渠道单行的落库值）；{@code null} 表示不覆盖
      */
-    ChannelResult refund(String channelCode, RefundRequest request);
-
-    /** 主动查询：按<b>已记录</b>的渠道码精确解析渠道实现后调用（INV-6，同样禁止重新选路）。 */
-    ChannelResult query(String channelCode, QueryStatusRequest request);
+    ChannelRefundReceipt refund(ChannelRefundCommand command, DyeMode mode);
 
     /**
-     * 退款（<b>指定模态</b>）：与 {@link #refund(String, RefundRequest)} 同语义，
-     * 额外把「本次调用按哪种模态走」交给门面<b>在网关域内施加</b>（FR-013）。
+     * 主动查询（spec 041 / T18 出向契约迁移）：入向说 common-dto 的 {@link ChannelQueryCommand}
+     * （<b>以 {@code channelNo} 为主键</b>，FR-005），出向说 {@link ChannelQuerySnapshot}。
+     *
+     * <p>按<b>已记录</b>的渠道码精确解析渠道实现后调用（INV-6，同样禁止重新选路）。</p>
+     *
+     * <p><b>快照的金额/币种可能为 {@code null}</b>：网关只回带渠道回执里<b>确实读到</b>的东西，
+     * 「没读到」与「读到 0 元」语义完全不同（{@link ChannelQuerySnapshot#hasAmount()}）。</p>
+     */
+    ChannelQuerySnapshot query(ChannelQueryCommand command, DyeMode mode);
+
+    /**
+     * 退款（沿用当前染色上下文，不额外施加模态）：{@link #refund(ChannelRefundCommand, DyeMode)}
+     * 的 {@code mode == null} 便捷形态。
      *
      * <h3>为什么模态要经门面传，而不是调用方自己包染色上下文</h3>
      * <p>反向路径（退款 / 主动查询 / 超时扫描）没有入站 HTTP 请求，染色 ThreadLocal 为空，
@@ -116,18 +135,15 @@ public interface ChannelGateway {
      * 改造前这段包裹散落在 Payment 侧的三个类里（各自 {@code DyeContext.callWith}），
      * 等于把「模态怎么判定」这个渠道域的知识漏给了 Payment。收进门面后，
      * Payment 只回答「这一笔当初记的是哪种模态」，<b>怎么用</b>由网关域决定。</p>
-     *
-     * <p>{@code mode == null} ⇒ 不施加额外模态（沿用当前染色上下文）。</p>
-     *
-     * @param mode 本次调用应使用的模态（通常取自渠道单行的落库值）；{@code null} 表示不覆盖
      */
-    ChannelResult refund(String channelCode, DyeMode mode, RefundRequest request);
+    default ChannelRefundReceipt refund(ChannelRefundCommand command) {
+        return refund(command, null);
+    }
 
-    /**
-     * 主动查询（<b>指定模态</b>）：语义同 {@link #query(String, QueryStatusRequest)}，
-     * 模态施加规则同 {@link #refund(String, DyeMode, RefundRequest)}。
-     */
-    ChannelResult query(String channelCode, DyeMode mode, QueryStatusRequest request);
+    /** 主动查询（不额外施加模态）：{@link #query(ChannelQueryCommand, DyeMode)} 的便捷形态。 */
+    default ChannelQuerySnapshot query(ChannelQueryCommand command) {
+        return query(command, null);
+    }
 
     // spec 041：原 `isSandboxRequest()` 探针已删除。
     // 它当时服务于「Payment 侧按模态分叉（mock 收银台要不要延迟扣款）」——但那本身就是

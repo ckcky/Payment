@@ -1,13 +1,13 @@
 package com.payment.payment.application.reliability;
 
 import com.payment.common.dto.channel.ChannelPayStatus;
+import com.payment.common.dto.channel.ChannelQueryCommand;
+import com.payment.common.dto.channel.ChannelQuerySnapshot;
 import com.payment.common.core.dye.DyeMode;
 import com.payment.common.core.observability.BusinessMetrics;
 import com.payment.payment.application.PaymentUnknownResolutionService;
 import com.payment.channel.application.port.ChannelGateway;
-import com.payment.channel.application.ChannelResult;
 import com.payment.channel.application.PaymentChannel;
-import com.payment.channel.application.QueryStatusRequest;
 import com.payment.payment.domain.Payment;
 import com.payment.channel.domain.ChannelOrder;
 import com.payment.channel.domain.ChannelOrderRepository;
@@ -139,8 +139,8 @@ public class ChannelQueryService {
         // spec 030 / FR-270（T60）：查询必须带**渠道交易号**（attempt.channel_reference）。
         // 修复前传的是平台侧 transactionId——拿平台号去问渠道，渠道定位不到原交易，
         // 主动查询因此永远收敛不了（C-12 / S21）。
-        QueryStatusRequest queryRequest = new QueryStatusRequest(payment.getPaymentNo(),
-                payment.getTransactionId(), payment.getIdempotencyKey(), target.channelReference());
+        // spec 041 / T18：契约改为 common-dto 的 ChannelQueryCommand（**以 channelNo 为主键**，FR-005）
+        // 与 ChannelQuerySnapshot；门面在网关域内翻译成渠道域内部件。
         // spec 030 / FR-271（T61）：反向路径没有入站请求，ThreadLocal 为空——
         // 必须用**落库的模态**包裹渠道调用，否则沙箱单会退化成 mock 查询。
         // spec 037 / T5b（FR-013）：模态的**施加**已收进门面（网关域），本类只回答
@@ -150,34 +150,32 @@ public class ChannelQueryService {
         // 故 UNKNOWN 结果与通信异常均计入 channel_timeout{channelCode}（唯一可观测代理，目录已注明）。
         String channelCode = target.channelCode();
         metrics.counter("payment.query", 1.0, "module", MODULE);
-        ChannelResult result;
+        ChannelQueryCommand queryCommand = new ChannelQueryCommand(target.channelNo(),
+                payment.getPaymentNo(), channelCode, payment.getTransactionId(),
+                payment.getIdempotencyKey(), target.channelReference());
+        ChannelQuerySnapshot snapshot;
         try {
-            result = channelGateway.query(channelCode, target.mode(), queryRequest);
+            snapshot = channelGateway.query(queryCommand, target.mode());
         } catch (RuntimeException ex) {
             metrics.counter("channel_request", 1.0, "channelCode", channelCode, "result", "exception");
             metrics.counter("channel_timeout", 1.0, "channelCode", channelCode);
             throw ex;
         }
         metrics.counter("channel_request", 1.0, "channelCode", channelCode,
-                "result", switch (result.status()) {
+                "result", switch (snapshot.status()) {
                     case SUCCESS -> "success";
                     case FAILURE -> "failed";
                     case UNKNOWN -> "unknown";
                 });
-        if (result.status() == ChannelResult.Status.UNKNOWN) {
+        if (snapshot.status() == ChannelPayStatus.UNKNOWN) {
             metrics.counter("channel_timeout", 1.0, "channelCode", channelCode);
         }
-        if (result.status() != ChannelResult.Status.UNKNOWN) {
+        if (snapshot.status() != ChannelPayStatus.UNKNOWN) {
             // spec 041 / FR-022：一律按业务单号寻址（数值主键不再出应用服务边界，ADR-0063）。
             // 收敛服务返回的是**收敛后**的支付单，据此回答「是否已脱离 UNKNOWN」。
-            // spec 041 / T17：收敛入口统一说 common-dto 三档结论（query 契约本身的迁移属 T18）。
-            ChannelPayStatus payStatus = switch (result.status()) {
-                case SUCCESS -> ChannelPayStatus.SUCCESS;
-                case FAILURE -> ChannelPayStatus.FAILURE;
-                case UNKNOWN -> ChannelPayStatus.UNKNOWN;
-            };
-            return resolution.resolve(payment.getPaymentNo(), payStatus,
-                    result.channelReference(), result.reason()).getStatus()
+            // spec 041 / T18：查询结果本身就是 common-dto 三档结论，不再需要本地映射。
+            return resolution.resolve(payment.getPaymentNo(), snapshot.status(),
+                    snapshot.channelTransactionId(), snapshot.reason()).getStatus()
                     != com.payment.payment.domain.PaymentStatus.UNKNOWN;
         }
         if (payment.getQueryAttempts() >= config.getQueryMaxAttempts()) {
@@ -204,15 +202,21 @@ public class ChannelQueryService {
     }
 
     /**
-     * 反向路径的调用目标（spec 030 / FR-272）：<b>渠道码</b> + 该 attempt 记录的模态 + 渠道交易号。
+     * 反向路径的调用目标（spec 030 / FR-272；spec 041 / T18 增补 {@code channelNo}）：
+     * <b>渠道码</b> + 该 attempt 记录的模态 + 渠道交易号 + 渠道单业务单号。
      *
-     * <p>三者<b>必须同源</b>——都取自同一条 attempt 行。分头取会出现「用 A 渠道的码、
+     * <p>前三个<b>必须同源</b>——都取自同一条 attempt 行。分头取会出现「用 A 渠道的码、
      * 配 B 渠道的模态、查 C 渠道的交易号」这类张冠李戴。</p>
+     *
+     * <p>{@code channelNo} 是 spec 041 / T18 新增的第四个分量：{@link ChannelQueryCommand}
+     * <b>以 {@code channelNo} 为主键</b>（FR-005），故查询契约需要它。它同样取自那条 attempt 行
+     * （{@code channel_orders.channel_no}），保持「同源」纪律。</p>
      *
      * <p>spec 037 / T4：承载 <b>渠道码字符串</b>而非渠道实现——实现由门面在调用时解析
      * （{@link ChannelGateway#query}），本类因此不持有任何渠道类型。</p>
      */
-    private record RecordedTarget(String channelCode, DyeMode mode, String channelReference) {
+    private record RecordedTarget(String channelCode, DyeMode mode, String channelReference,
+                                  String channelNo) {
     }
 
     /**
@@ -233,7 +237,8 @@ public class ChannelQueryService {
     private RecordedTarget resolveRecordedTarget(Payment payment) {
         // 兼容路径（既有单测未接 attempt 仓储）：直接用单通道——语义等同改造前的单例注入
         if (attemptRepository == null) {
-            return new RecordedTarget(fallbackChannelCode, DyeMode.MOCK, null);
+            return new RecordedTarget(fallbackChannelCode, DyeMode.MOCK, null,
+                    payment.getCurrentChannelNo());
         }
         ChannelOrder attempt = attemptRepository.findByPaymentNo(payment.getPaymentNo()).stream()
                 .filter(a -> ChannelOrder.TYPE_PAYMENT.equals(a.getAttemptType()))
@@ -251,6 +256,6 @@ public class ChannelQueryService {
         // 必须在此刻答完——调用方紧接着就要 recordQueryAttempt()，脏数据不得消耗查询次数。
         channelGateway.requireRegistered(attempt.getChannelCode());
         return new RecordedTarget(attempt.getChannelCode(),
-                attempt.getChannelMode(), attempt.getChannelReference());
+                attempt.getChannelMode(), attempt.getChannelReference(), attempt.getChannelNo());
     }
 }

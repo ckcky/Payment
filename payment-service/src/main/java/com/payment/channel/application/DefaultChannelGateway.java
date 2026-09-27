@@ -10,6 +10,11 @@ import com.payment.common.core.observability.BusinessMetrics;
 import com.payment.common.dto.channel.ChannelPayCommand;
 import com.payment.common.dto.channel.ChannelPayReceipt;
 import com.payment.common.dto.channel.ChannelPayStatus;
+import com.payment.common.dto.channel.ChannelQueryCommand;
+import com.payment.common.dto.channel.ChannelQuerySnapshot;
+import com.payment.common.dto.channel.ChannelRefundCommand;
+import com.payment.common.dto.channel.ChannelRefundReceipt;
+import com.payment.common.dto.channel.ChannelRefundStatus;
 import com.payment.common.dto.channel.PayCredential;
 import com.payment.common.dto.channel.PaymentScene;
 import org.slf4j.Logger;
@@ -29,7 +34,9 @@ import java.util.function.Supplier;
  * <h3>职责</h3>
  * <ol>
  *   <li><b>解析与委托</b>：把「按渠道码解析出渠道实现」这件事收进网关域
- *       （{@link #refund} / {@link #query} 等仍是薄委托）；</li>
+ *       （{@link #refund} / {@link #query} 是<b>薄委托 + 契约翻译</b>：翻译只在
+ *       {@code toRefundRequest}/{@code toRefundReceipt} 与 {@code toQueryRequest}/{@code toQuerySnapshot}
+ *       四处发生，spec 041 / T18）；</li>
  *   <li><b>扣款模板方法</b>（spec 041 / T16 / FR-004）：{@link #pay} 固定执行
  *       「命令校验 → 幂等创建/复用渠道单 → 定位插件 → 外部调用（含内联重试）→ 收敛 → 回执」。</li>
  * </ol>
@@ -311,24 +318,80 @@ public class DefaultChannelGateway implements ChannelGateway {
         }
     }
 
+    /**
+     * 退款（spec 041 / T18）：跨域契约 → 渠道域内部件 → 调用 → 跨域回执。
+     *
+     * <p>翻译只发生在 {@link #toRefundRequest} / {@link #toRefundReceipt} 两处，
+     * 与扣款的 {@code toChargeRequest} / {@code toReceipt} 同构——契约与内部件各自演进互不牵制，
+     * 插件看到的始终是渠道域自己的类型（INV-009）。</p>
+     */
     @Override
-    public ChannelResult refund(String channelCode, RefundRequest request) {
-        return requireRegistry().resolve(channelCode).refund(request);
+    public ChannelRefundReceipt refund(ChannelRefundCommand command, DyeMode mode) {
+        if (command == null) {
+            throw new IllegalArgumentException("channel refund command must not be null");
+        }
+        ChannelResult result = inMode(mode, () -> requireRegistry()
+                .resolve(command.channelCode()).refund(toRefundRequest(command)));
+        return toRefundReceipt(result);
     }
 
+    /**
+     * 主动查询（spec 041 / T18）：跨域契约 → 渠道域内部件 → 调用 → 跨域快照。
+     *
+     * <p>快照以 {@code command.channelNo()} 回指被查询的渠道单（FR-005）。金额/币种恒为
+     * {@code null}——{@link ChannelResult} 不携带金额，网关<b>MUST NOT</b> 编造一个
+     * 「0 元」出来（那会制造一批假差异；口径见 {@link ChannelQuerySnapshot#hasAmount()}）。</p>
+     */
     @Override
-    public ChannelResult query(String channelCode, QueryStatusRequest request) {
-        return requireRegistry().resolve(channelCode).queryStatus(request);
+    public ChannelQuerySnapshot query(ChannelQueryCommand command, DyeMode mode) {
+        if (command == null) {
+            throw new IllegalArgumentException("channel query command must not be null");
+        }
+        ChannelResult result = inMode(mode, () -> requireRegistry()
+                .resolve(command.channelCode()).queryStatus(toQueryRequest(command)));
+        return toQuerySnapshot(command.channelNo(), result);
     }
 
-    @Override
-    public ChannelResult refund(String channelCode, DyeMode mode, RefundRequest request) {
-        return inMode(mode, () -> refund(channelCode, request));
+    /** common-dto 退款指令 → 渠道域内部请求（spec 041 / T18 的翻译层）。 */
+    private static RefundRequest toRefundRequest(ChannelRefundCommand command) {
+        return new RefundRequest(command.paymentNo(), command.refundNo(),
+                command.amountMinor(), command.currencyCode(), command.channelCode(),
+                command.channelTransactionId(), command.outRequestNo(), command.reason(),
+                command.refundNotifyUrl());
     }
 
-    @Override
-    public ChannelResult query(String channelCode, DyeMode mode, QueryStatusRequest request) {
-        return inMode(mode, () -> query(channelCode, request));
+    /** common-dto 查询指令 → 渠道域内部请求（spec 041 / T18 的翻译层）。 */
+    private static QueryStatusRequest toQueryRequest(ChannelQueryCommand command) {
+        return new QueryStatusRequest(command.paymentNo(), command.transactionId(),
+                command.idempotencyKey(), command.channelTransactionId());
+    }
+
+    /** 渠道域内部结果 → 跨域退款回执（spec 041 / T18）。 */
+    private static ChannelRefundReceipt toRefundReceipt(ChannelResult result) {
+        return new ChannelRefundReceipt(toRefundStatus(result.status()),
+                result.channelReference(), result.reason());
+    }
+
+    /** 渠道域内部结果 → 跨域查询快照（spec 041 / T18；金额/币种未读到即 {@code null}）。 */
+    private static ChannelQuerySnapshot toQuerySnapshot(String channelNo, ChannelResult result) {
+        return new ChannelQuerySnapshot(toPayStatus(result.status()), channelNo,
+                result.channelReference(), null, null, result.reason());
+    }
+
+    private static ChannelRefundStatus toRefundStatus(ChannelResult.Status status) {
+        return switch (status) {
+            case SUCCESS -> ChannelRefundStatus.SUCCESS;
+            case FAILURE -> ChannelRefundStatus.FAILURE;
+            case UNKNOWN -> ChannelRefundStatus.UNKNOWN;
+        };
+    }
+
+    private static ChannelPayStatus toPayStatus(ChannelResult.Status status) {
+        return switch (status) {
+            case SUCCESS -> ChannelPayStatus.SUCCESS;
+            case FAILURE -> ChannelPayStatus.FAILURE;
+            case UNKNOWN -> ChannelPayStatus.UNKNOWN;
+        };
     }
 
     /**

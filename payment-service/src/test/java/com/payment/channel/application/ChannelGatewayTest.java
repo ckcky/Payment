@@ -7,6 +7,11 @@ import com.payment.common.core.error.BizException;
 import com.payment.common.dto.channel.ChannelPayCommand;
 import com.payment.common.dto.channel.ChannelPayReceipt;
 import com.payment.common.dto.channel.ChannelPayStatus;
+import com.payment.common.dto.channel.ChannelQueryCommand;
+import com.payment.common.dto.channel.ChannelQuerySnapshot;
+import com.payment.common.dto.channel.ChannelRefundCommand;
+import com.payment.common.dto.channel.ChannelRefundReceipt;
+import com.payment.common.dto.channel.ChannelRefundStatus;
 import com.payment.common.dto.channel.PaymentScene;
 import com.payment.payment.application.PaymentApplicationService;
 import com.payment.payment.application.PaymentRefundService;
@@ -93,10 +98,12 @@ class ChannelGatewayTest {
         StubChannel channel = new StubChannel(CODE);
         ChannelGateway gateway = new DefaultChannelGateway(new SingleChannelRegistry(channel));
 
-        ChannelResult result =
-                gateway.refund(CODE, new RefundRequest("PM1", "PMRF1", 100L, "CNY", CODE));
+        // spec 041 / T18：门面入参改成 common-dto 契约（插件看到的仍是渠道域内部件）
+        ChannelRefundReceipt receipt = gateway.refund(new ChannelRefundCommand(
+                "CH-1", "PM1", "PMRF1", 100L, "CNY", CODE, "ch-txn-1", null, null, null));
 
-        assertThat(result.status()).isEqualTo(ChannelResult.Status.SUCCESS);
+        assertThat(receipt.status()).isEqualTo(ChannelRefundStatus.SUCCESS);
+        assertThat(receipt.channelTransactionId()).isEqualTo("ch-refund-1");
         assertThat(channel.refundCalls).isEqualTo(1);
     }
 
@@ -106,10 +113,16 @@ class ChannelGatewayTest {
         StubChannel channel = new StubChannel(CODE);
         ChannelGateway gateway = new DefaultChannelGateway(new SingleChannelRegistry(channel));
 
-        ChannelResult result = gateway.query(CODE,
-                new QueryStatusRequest("PM1", "TX1", "idem-1", "ch-txn-1"));
+        // spec 041 / T18：门面入参改成 common-dto 契约；快照以 channelNo 回指被查询的渠道单（FR-005）
+        ChannelQuerySnapshot snapshot = gateway.query(
+                new ChannelQueryCommand("CH-1", "PM1", CODE, "TX1", "idem-1", "ch-txn-1"));
 
-        assertThat(result.status()).isEqualTo(ChannelResult.Status.SUCCESS);
+        assertThat(snapshot.status()).isEqualTo(ChannelPayStatus.SUCCESS);
+        assertThat(snapshot.channelNo())
+                .as("快照 MUST 以 channelNo 回指被查询的网关单（FR-005）")
+                .isEqualTo("CH-1");
+        // 网关 MUST NOT 编造「0 元」：ChannelResult 不带金额，未读到即 null（口径见 ChannelQuerySnapshot#hasAmount）
+        assertThat(snapshot.hasAmount()).isFalse();
         assertThat(channel.queryCalls).isEqualTo(1);
     }
 

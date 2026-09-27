@@ -2,6 +2,7 @@ package com.payment.channel.application;
 
 import com.payment.channel.domain.ChannelOrder;
 import com.payment.common.dto.channel.ChannelPayStatus;
+import com.payment.common.dto.channel.ChannelRefundStatus;
 
 /**
  * 渠道单服务（spec 041）：渠道网关域对「渠道单」这一聚合的<b>业务服务</b>端口。
@@ -111,6 +112,35 @@ public interface ChannelOrderService {
      */
     ChannelOrder recordRefundAttempt(String paymentNo, String channelCode,
                                        long amountMinor, String currencyCode, ChannelResult result);
+
+    /**
+     * 退款事实落库的<b>跨域口径</b>（spec 041 / T18）：入参只说 common-dto 的三档结论
+     * （{@link ChannelRefundStatus}），由渠道域自己翻回内部结果类型。
+     *
+     * <h3>为什么需要这个重载</h3>
+     * <p>调用方是 <b>Payment 侧</b>（{@code PaymentRefundService}）。按 ADR-0084 plan §2
+     * 「Payment 可依赖 {@code channel.application.port.ChannelGateway} 与共享 DTO；<b>禁止</b>
+     * 依赖 Channel 的其他 application 类型」，Payment <b>MUST NOT</b> 出现
+     * {@link ChannelResult}——那是渠道域的内部件。</p>
+     *
+     * <h3>翻译为什么是逐字等价的</h3>
+     * <p>退款回执路径上「通信」必然成功（回执已成形），故 {@code transportCode} 恒 {@code SUCCESS}、
+     * {@code businessCode} 由三档结论唯一决定——这正是
+     * {@link ChannelResult#fromNotified(ChannelRefundStatus, String, String)} 的口径。
+     * {@code errorType} 因此由三档结论唯一派生（SUCCESS → {@code null} / FAILURE → HARD /
+     * UNKNOWN → UNKNOWN），落库事实不变。</p>
+     *
+     * @param status           跨域三档结论
+     * @param channelReference 渠道退款流水号（可为 {@code null}：UNKNOWN 时渠道未读到）
+     * @param reason           失败/无结论原因
+     */
+    default ChannelOrder recordRefundAttempt(String paymentNo, String channelCode,
+                                             long amountMinor, String currencyCode,
+                                             ChannelRefundStatus status, String channelReference,
+                                             String reason) {
+        return recordRefundAttempt(paymentNo, channelCode, amountMinor, currencyCode,
+                ChannelResult.fromNotified(status, channelReference, reason));
+    }
 
     /**
      * 撞 {@code uk_attempts_channel_reference} 时的判据（FIX-4）：只有「同一支付单已存在
