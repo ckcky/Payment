@@ -55,7 +55,9 @@ bash deployment/start-all.sh
 bash deployment/demo/start-stack.sh
 
 # 2) 复位并灌种子（重建 8 个业务 Schema + 商户/商品/SKU 种子）
-bash deployment/demo/reset.sh        # 需 Docker（docker exec mysql）；若仅重灌数据可用 deployment/demo/seed.sh
+#    ⚠️ APP_ENV 是必需的前置（ADR-0084 决策 4 的 fail-closed 清库门禁）：
+#    缺失或非 development/test 一律拒绝且零删除。
+APP_ENV=development bash deployment/demo/reset.sh   # 需 Docker（docker exec mysql）；若仅重灌数据可用 deployment/demo/seed.sh
 
 # 3) 跑场景（每个脚本自带断言，失败即非零退出）
 bash deployment/demo/scenario-happy-path.sh        # 主链：下单→收银台回调→履约/权益/记账

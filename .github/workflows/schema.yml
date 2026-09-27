@@ -20,6 +20,11 @@ jobs:
   schema-replay:
     runs-on: ubuntu-latest
     timeout-minutes: 15
+    # 清库环境硬门禁（ADR-0084 决策 4；spec 041 / T20）：schema-replay.sh 会 DROP 目标实例
+    # 上的全部用户库，因此是 fail-closed 的——必须显式声明 APP_ENV=development|test。
+    # CI 用一次性 MySQL service container，故在 job 级统一注入 APP_ENV=test。
+    env:
+      APP_ENV: test
     # 空实例前置：service container 保证路径 A 从真正的空库起步（本地自证用 docker run 临时实例）
     services:
       mysql:

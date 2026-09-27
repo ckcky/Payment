@@ -5,6 +5,9 @@
 #   1) docker compose 起的 MySQL + Prometheus/Grafana 已就绪；
 #   2) bash deployment/start-all.sh 已启动全量服务（含 mock-channel-web，且 mock-cashier 已开启）；
 #   3) PAYMENT_ADMIN_TOKEN 已设置（start-all.sh 默认已 export 演示令牌，供 UNKNOWN 收敛端点鉴权）。
+#   4) **APP_ENV 已显式导出**（ADR-0084 决策 4：reset.sh 是 fail-closed 的清库工具，
+#      缺失或非 development/test 一律拒绝且零删除）：
+#        export APP_ENV=development
 #
 # 注意：渠道回调验签当前为 ADR-0025 占位（恒放行），「伪造签名被拒」演示不可达，详见 demo/README.md。
 #
@@ -15,6 +18,12 @@ set -euo pipefail
 
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 source "$HERE/lib.sh"
+
+# 清库环境硬门禁（ADR-0084 决策 4）：本脚本第一步就是 reset.sh（fail-closed 清库）。
+# 在**起栈/复位之前**先过门禁，避免跑了一半才发现 APP_ENV 没声明。
+# shellcheck source=../lib-destructive-guard.sh
+source "$HERE/../lib-destructive-guard.sh"
+guard_destructive_operation "demo/run-all.sh" "${MYSQL_HOST:-}"
 
 # 演示环境兜底：restart-payment.sh 会重启 payment-service，若本 shell 未导出这些变量，
 # 重启后的 payment 将丢失 cashier 路径/管理令牌（与 start-all.sh 的默认值保持一致）。

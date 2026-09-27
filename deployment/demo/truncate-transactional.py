@@ -15,7 +15,10 @@ truncate-transactional.py —— 演示环境「轻度复位」：只清空事�
   3) 连接参数写死为 root/root（与 deployment/docker-compose.yml 一致），如需修改请改下方 connect()。
 
 用法：
-  python deployment/demo/truncate-transactional.py
+  APP_ENV=development python deployment/demo/truncate-transactional.py
+
+  ⚠️ APP_ENV 是**必需**的（ADR-0084 决策 4 的 fail-closed 硬门禁）：缺失或非
+  development/test 一律拒绝且零删除；目标 MySQL 主机必须是本地回环。
 
 注意：本脚本会关闭外键检查以绕过 TRUNCATE 的顺序约束，执行期间不要并发写入。
 """
@@ -23,26 +26,31 @@ truncate-transactional.py —— 演示环境「轻度复位」：只清空事�
 import os
 import sys
 
-import pymysql
-
-# spec 041 / T20（SC-012）：清库前先过环境守卫——非开发环境拒绝执行。
-# 本脚本会 TRUNCATE 各库事务表，属不可逆操作，必须挡在预发/生产之外。
-_DEV_ENVS = ('dev', 'demo', 'local', 'test', 'ci')
+# 清库环境硬门禁（ADR-0084 决策 4；spec 041 / T20；SC-012）：fail-closed。
+# 必须**显式**要求 APP_ENV=development|test —— 缺失或为其他值一律拒绝且零删除。
+# 与 deployment/lib-destructive-guard.sh 同口径（bash 侧三处入口共用同一实现）。
+# ⚠️ 本段刻意排在 `import pymysql` **之前**：依赖缺失（ModuleNotFoundError）不应抢先于安全门禁，
+#    否则门禁是否生效就取决于运行环境有没有装 pymysql。
+_ALLOWED_APP_ENVS = ('development', 'test')
 _HOST = os.environ.get('MYSQL_HOST', 'localhost')
-_ENV = os.environ.get('PAYMENT_ENV', '')
+_ENV = os.environ.get('APP_ENV', '')
 _LOCAL_HOSTS = ('', 'localhost', '127.0.0.1', '::1')
-if os.environ.get('PAYMENT_DESTRUCTIVE') == '1':
-    print(f'[guard] WARN：PAYMENT_DESTRUCTIVE=1 —— 已人工放行破坏性操作（host={_HOST}）', file=sys.stderr)
-elif _ENV and _ENV not in _DEV_ENVS:
-    sys.exit(f"[guard] 拒绝执行 truncate-transactional.py：PAYMENT_ENV='{_ENV}' 不是开发环境"
-             f"（允许：{' '.join(_DEV_ENVS)}）。本脚本会不可逆地 TRUNCATE 业务表；"
-             f"spec 041 §非目标禁止真实环境清库。若确为一次性环境，请显式设置 PAYMENT_DESTRUCTIVE=1 重跑。")
+if not _ENV:
+    sys.exit('[guard] 拒绝执行 truncate-transactional.py：APP_ENV 未设置。\n'
+             '        ADR-0084 决策 4：清库工具 MUST 显式要求 APP_ENV=development|test，缺失即 fail-closed。\n'
+             '        本脚本会不可逆地 TRUNCATE 业务表，已零删除退出。\n'
+             '        如确为本地开发/演示：APP_ENV=development python deployment/demo/truncate-transactional.py')
+elif _ENV not in _ALLOWED_APP_ENVS:
+    sys.exit(f"[guard] 拒绝执行 truncate-transactional.py：APP_ENV='{_ENV}' 不在允许集合 "
+             f"{{{', '.join(_ALLOWED_APP_ENVS)}}}。\n"
+             f"        ADR-0084 决策 4：非 development/test 一律 fail-closed，已零删除退出。")
 elif _HOST not in _LOCAL_HOSTS:
-    sys.exit(f"[guard] 拒绝执行 truncate-transactional.py：目标 MySQL 主机 '{_HOST}' 不是本地回环。"
-             f"本脚本会 TRUNCATE 该实例上的业务表，禁止指向共享或生产实例。"
-             f"若确为一次性环境，请显式设置 PAYMENT_DESTRUCTIVE=1 重跑。")
+    sys.exit(f"[guard] 拒绝执行 truncate-transactional.py：目标 MySQL 主机 '{_HOST}' 不是本地回环。\n"
+             f"        ADR-0084 决策 4：「目标库无法识别 ⇒ 失败且零删除」——禁止指向共享/生产实例。")
 else:
-    print(f'[guard] OK：truncate-transactional.py（env={_ENV or "<未设置>"}，host={_HOST}）')
+    print(f'[guard] OK：truncate-transactional.py（APP_ENV={_ENV}，host={_HOST}）')
+
+import pymysql  # noqa: E402 —— 刻意置于安全门禁之后（见上方说明）
 
 # (db, [tables]) —— 只列事务表；主数据表（如 ledger.accounts、catalog 的字典表）不在此列。
 # 注意：Feature 015（ADR-0064）后 refund 库已退役，退款 4 表全部位于 payment 库。

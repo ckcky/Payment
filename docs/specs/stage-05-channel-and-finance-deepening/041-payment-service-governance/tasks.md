@@ -345,20 +345,30 @@
     - `demo/reset.sh` 登记新脚本（漏放则存量卷 `payments` 缺 `channel_no`、多出 `current_attempt_id`，
       支付单读写全部报 `Unknown column`）；`demo/truncate-transactional.py` 新旧表名并列；
       `demo/README.md`、`fixtures/audit/audit-faults.sql` 对齐。
-  - **清库保护（SC-012「非开发环境拒绝」）**：新建 `deployment/lib-destructive-guard.sh`，提供
-    `guard_destructive_operation <script> [<mysql-host>]`；三处破坏性入口全部接入——
-    `demo/reset.sh`、`demo/truncate-transactional.py`、`schema-replay.sh`。
-    口径：`PAYMENT_ENV` 显式声明为非开发（`prod/production/staging/stg/uat/pre/online`）
-    或目标主机非本地回环（`localhost/127.0.0.1/::1`）⇒ **exit 1**；
-    `PAYMENT_ENV` 未设置或属 `dev|demo|local|test|ci` ⇒ 放行；`PAYMENT_DESTRUCTIVE=1` 为**留痕**逃生舱（打 WARN）。
-    CI 传 `127.0.0.1` ⇒ 放行，不影响 `schema.yml`。
+  - **清库保护（ADR-0084 决策 4；SC-012「非开发环境拒绝」）**：新建 `deployment/lib-destructive-guard.sh`，提供
+    `guard_destructive_operation <script> [<mysql-host>]`，把决策 4 原文机器化——
+    「清库工具**必须**显式要求 `APP_ENV=development` 或 `APP_ENV=test`；任一其他值、缺失值或目标库无法识别
+    ⇒ **失败且零删除**（fail-closed）」。三处破坏性入口全部接入：`demo/reset.sh`、
+    `demo/truncate-transactional.py`、`schema-replay.sh`；三个薄包装（`demo/run-all.sh`、`demo/start-demo.sh`、
+    `release/reset-demo.sh`）在**起栈之前**先过门禁，避免跑了一半才发现没声明。
+    - 口径：`APP_ENV` **缺失即拒绝**（fail-open 是被明确否掉的形态）；非 `development|test` 拒绝；
+      目标主机非本地回环（`localhost/127.0.0.1/::1`）拒绝。**无逃生舱**——决策 4 未授权任何绕过。
+    - CI 适配：`.github/workflows/schema.yml`（`schema-replay` job）与 `e2e.yml`（`e2e` job）
+      在 **job 级**注入 `APP_ENV: test`；其余行为不变。
+    - 文档同步：`demo/README.md`、`performance/README.md`、`performance/R3-distributed-verification.md`、
+      `docs/operations/runbook.md` 的复位命令一律补 `APP_ENV=development`。
+    - ⚠️ **顺带修正既有缺陷（登记在案）**：`deployment/release/reset-demo.sh` 原 `ROOT_DIR` 取到
+      `deployment/release`，却用它拼 `$ROOT_DIR/deployment/demo/reset.sh`——该脚本此前**一直不可用**
+      （实测 `No such file or directory`）。本次按「仓库根」口径取两级上级修正。
   - **验证（实测）**：`bash deployment/schema-lint.sh` = 全部通过（L-1/L-2/L-3）；
     `bash deployment/schema-replay.sh 127.0.0.1 <docker临时实例> root root`
     = **EXIT=0** / `S_A == S_A'`（幂等自检通过）/ `S_A == S_B`（双路径一致）/ **678 行**结构事实；
     结构实证：`payments` 第 10~14 列为 `attempt_seq / status / channel_no(varchar(32),YES) / failure_reason /
     query_attempts`；全库扫 `payment_attempts` **0 行**（旧表已消除）。
-    守卫五口径实测：默认放行 / `PAYMENT_ENV=prod` 拒绝 / `PAYMENT_ENV=demo` 放行 / 远端主机拒绝 /
-    `PAYMENT_DESTRUCTIVE=1` WARN 放行；三脚本 `bash -n` 通过，`truncate-transactional.py` `py_compile` 通过。
+    守卫五口径实测：`APP_ENV` 缺失拒绝（fail-closed）/ `APP_ENV=prod` 拒绝 / `APP_ENV=development` 放行 /
+    `APP_ENV=test` + 远端主机拒绝 / 三脚本（`reset.sh`、`schema-replay.sh`、`truncate-transactional.py`）
+    无 `APP_ENV` 时均在**任何连接/删除之前** exit 1；三脚本 `bash -n` 通过，`truncate-transactional.py`
+    `py_compile` 通过。
   - **第四道门禁（live e2e `deployment/e2e-tests/run.sh`）未跑**：按纪律「只跑单测，不起全链路」，留给 T28。
 - [ ] T21 `payment-service` API 契约测试：替换全部 HTTP 端点并删除旧 Controller/DTO/路径。依赖：T12/T13/T19。追溯：FR-011/013，INV-010。
 - [ ] T22 `order-service/`、`reconciliation-service/`、`fulfillment-service/`、`entitlement-service/`：迁移 Feign/HTTP 调用方。依赖：T21。追溯：FR-011。验收：调用方契约测试。

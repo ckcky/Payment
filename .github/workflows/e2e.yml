@@ -13,6 +13,11 @@ jobs:
   e2e:
     runs-on: ubuntu-latest
     timeout-minutes: 45
+    # 清库环境硬门禁（ADR-0084 决策 4；spec 041 / T20）：demo/reset.sh 是 fail-closed 的——
+    # 必须显式声明 APP_ENV=development|test，缺失或为其他值一律拒绝且零删除。
+    # CI 是「一次性 test 环境」，故在 job 级统一注入 APP_ENV=test。
+    env:
+      APP_ENV: test
     # ── 依赖就绪（MySQL + Redis）─────────────────────────────────────────
     # 用 service container 而非宿主 systemd：宿主 ubuntu-24.04 镜像的 mysql 包
     # root@localhost 默认走 auth_socket/caching_sha2，`sudo mysql` 无密码连接自

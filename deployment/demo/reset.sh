@@ -5,6 +5,9 @@
 #       → TRUNCATE 各业务表（不断连接，服务无需重启）→ 通过 HTTP API 灌种子
 #       （merchant 内存仓储 + catalog 商品/SKU）。
 # 前提：docker compose 的 MySQL（容器名 payment-mysql）与服务已启动（bash deployment/start-all.sh）。
+#       ⚠️ 并且必须显式声明 APP_ENV=development|test —— 清库是不可逆操作，
+#          ADR-0084 决策 4 要求 fail-closed：缺失或非 dev/test 一律拒绝且零删除。
+# 用法：APP_ENV=development bash deployment/demo/reset.sh
 set -euo pipefail
 
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -20,8 +23,9 @@ REDIS_CONTAINER="${REDIS_CONTAINER:-payment-redis}"
 db_mysql() { docker exec -i "$MYSQL_CONTAINER" mysql -uroot -proot "$@"; }
 redis_cli() { docker exec "$REDIS_CONTAINER" redis-cli "$@"; }
 
-# spec 041 / T20（SC-012）：清库前先过环境守卫——非开发环境拒绝执行。
-# 本脚本会 TRUNCATE 8 个业务库，属不可逆操作，必须挡在预发/生产之外。
+# 清库环境硬门禁（ADR-0084 决策 4；spec 041 / T20；SC-012）：fail-closed。
+# 本脚本会 TRUNCATE 8 个业务库，属不可逆操作 ⇒ 必须显式 APP_ENV=development|test，
+# 缺失或为其他值一律拒绝且零删除。跑法：APP_ENV=development bash deployment/demo/reset.sh
 # shellcheck source=../lib-destructive-guard.sh
 source "$ROOT_DIR/deployment/lib-destructive-guard.sh"
 guard_destructive_operation "demo/reset.sh" "${MYSQL_HOST:-}"

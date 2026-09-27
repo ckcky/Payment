@@ -21,7 +21,8 @@ bash deployment/start-all.sh
 curl -fsS "http://127.0.0.1:8848/nacos/v1/ns/operator/metrics"   # {"status":"UP"} 即就绪
 
 # 1) 播种秒杀配额（SKU 103 播种 10）
-bash deployment/demo/reset.sh
+#    ⚠️ APP_ENV=development 是必需前置（ADR-0084 决策 4 fail-closed 清库门禁）
+APP_ENV=development bash deployment/demo/reset.sh
 #    备用（无需 httpie）：
 curl -X POST "http://localhost:8082/internal/stock/seckill/seed?skuId=103&total=10"
 
