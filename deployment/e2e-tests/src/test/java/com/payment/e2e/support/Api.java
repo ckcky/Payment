@@ -79,19 +79,19 @@ public final class Api {
         return post("payment", "/callbacks/channels/MOCK", Map.of(), body);
     }
 
-    /** POST /payments/{ref}/resolve：UNKNOWN 人工收敛（管理端点，需 X-Admin-Token，F2）。 */
+    /** POST /api/payments/{ref}/resolve：UNKNOWN 人工收敛（管理端点，需 X-Admin-Token，F2）。 */
     public ApiResponse resolvePayment(String ref, String result, String channelReference, String reason) {
         Map<String, Object> body = new LinkedHashMap<>();
         body.put("result", result);
         body.put("channelReference", channelReference);
         body.put("reason", reason);
-        return post("payment", "/payments/" + ref + "/resolve",
+        return post("payment", "/api/payments/" + ref + "/resolve",
                 Map.of("X-Admin-Token", "demo-admin-token"), body);
     }
 
-    /** GET /payments?paymentNo= （spec 041：废除「全数字即主键」双轨寻址）。 */
+    /** GET /api/payments/{paymentNo}（spec 041：废除「全数字即主键」双轨寻址）。 */
     public ApiResponse getPayment(String paymentNo) {
-        return get("payment", "/payments?paymentNo=" + paymentNo);
+        return get("payment", "/api/payments/" + paymentNo);
     }
 
     // ---- 退款（order 发起 / payment 收敛，spec 019）----
@@ -108,9 +108,9 @@ public final class Api {
         return post("order", "/internal/orders/refund", Map.of(), body);
     }
 
-    /** GET /internal/payments/refunds/{refundNo}：PMRF 退款单状态（payment）。 */
+    /** GET /api/refunds/{refundNo}：PMRF 退款单状态（payment，spec 041 / T19 起）。 */
     public ApiResponse getRefund(String pmrf) {
-        return get("payment", "/internal/payments/refunds/" + pmrf);
+        return get("payment", "/api/refunds/" + pmrf);
     }
 
     /** POST /mock-channel/refund-callback：经 mock-channel 代理的退款渠道回调（可指定 status）。 */

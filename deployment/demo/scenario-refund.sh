@@ -29,7 +29,7 @@ assert_status 201 "选渠道建支付单"
 jget "d['paymentNo']"; PAYMENT_NO="$VALUE"
 [ -n "$PAYMENT_NO" ] || fail "建支付单响应缺少 paymentNo"
 info "orderNo=$ORDER_NO paymentNo=$PAYMENT_NO"
-http GET "$PAYMENT_URL/payments?paymentNo=$PAYMENT_NO"
+http GET "$PAYMENT_URL/api/payments/$PAYMENT_NO"
 jget "d['status']"; PAY_STATUS="$VALUE"
 
 # cashier 路径兼容（PAYMENT_MOCK_CASHIER_ENABLED=true 时支付停在 PROCESSING）：
@@ -39,7 +39,7 @@ if [ "$PAY_STATUS" = "PROCESSING" ]; then
   http POST "$DEMO_URL/mock-channel/callback" \
     "{\"paymentNo\":\"$PAYMENT_NO\",\"status\":\"SUCCESS\",\"channelReference\":\"refund-demo-$ORDER_NO\",\"amountMinor\":$AMOUNT,\"signMode\":\"VALID\"}"
   assert_status 200 "渠道回调受理"
-  http GET "$PAYMENT_URL/payments?paymentNo=$PAYMENT_NO"
+  http GET "$PAYMENT_URL/api/payments/$PAYMENT_NO"
   jget "d['status']"; PAY_STATUS="$VALUE"
 fi
 assert_eq "$PAY_STATUS" "SUCCEEDED" "支付 → SUCCEEDED"
@@ -66,7 +66,7 @@ echo "==> ④ 等待渠道异步回调收敛第一笔退款终态（mock 默认 
 # 故只以 SUCCEEDED/FAILED 作为退出条件；真收敛不了时轮询跑满 6s 后断言失败，正是期望行为。
 FINAL_STATUS="PROCESSING"
 for i in $(seq 1 30); do
-  http GET "$PAYMENT_URL/internal/payments/refunds/$PMRF" || true
+  http GET "$PAYMENT_URL/api/refunds/$PMRF" || true
   jget "d['status']"; FINAL_STATUS="$VALUE"
   case "$FINAL_STATUS" in
     SUCCEEDED|FAILED) break ;;
@@ -94,7 +94,7 @@ assert_status 409 "超额退款 → 409 AMOUNT_INVARIANT_VIOLATION（refundable=
 echo "==> ⑦ 等第二笔收敛 + 终态核对（订单 PARTIALLY_REFUNDED、TXRF 追踪段可见）"
 # 同 ④：UNKNOWN 是「渠道在途」中间态，不能作为轮询退出条件。
 for i in $(seq 1 30); do
-  http GET "$PAYMENT_URL/internal/payments/refunds/$PMRF2" || true
+  http GET "$PAYMENT_URL/api/refunds/$PMRF2" || true
   jget "d['status']"; FINAL2="$VALUE"
   case "$FINAL2" in
     SUCCEEDED|FAILED) break ;;

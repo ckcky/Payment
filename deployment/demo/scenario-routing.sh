@@ -73,7 +73,7 @@ create_order_and_pay() { # create_order_and_pay <skuId> [channelCode]
 # cashier 路径代渠道补发回调（mock-cashier 开启时支付停在 PROCESSING）
 settle_pending() { # settle_pending <paymentNo> <amountMinor>
   [ -n "$1" ] || return 0
-  http GET "$PAYMENT_URL/payments?paymentNo=$1"
+  http GET "$PAYMENT_URL/api/payments/$1"
   jget "d['status']"; local st="$VALUE"
   if [ "$st" = "PROCESSING" ]; then
     info "cashier 路径（PROCESSING），代渠道补发签名回调"
@@ -185,7 +185,7 @@ jget "d['status']"; REFUND_STATUS="$VALUE"
 
 # 等异步回调收敛到终态（UNKNOWN 是渠道在途中间态，不作退出条件）
 for i in $(seq 1 30); do
-  http GET "$PAYMENT_URL/internal/payments/refunds/$PMRF" || true
+  http GET "$PAYMENT_URL/api/refunds/$PMRF" || true
   jget "d['status']"; REFUND_STATUS="$VALUE"
   case "$REFUND_STATUS" in SUCCEEDED|FAILED) break ;; esac
   sleep 0.2

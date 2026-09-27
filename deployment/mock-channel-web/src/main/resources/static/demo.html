@@ -771,7 +771,7 @@ async function pollRefundsOnce() {
   const rows = document.querySelectorAll('#refundRows tr[id^="rf-"]');
   for (const tr of rows) {
     const pmrf = tr.id.slice(3);
-    const r = await api('GET', '/payment/internal/payments/refunds/' + encodeURIComponent(pmrf));
+    const r = await api('GET', '/payment/api/refunds/' + encodeURIComponent(pmrf));
     if (r.status === 200 && r.data) {
       renderRefundRow(r.data);
       renderRefundStatus(r.data);
@@ -802,7 +802,7 @@ async function pollOnce() {
     }
     const pid = o.data.paymentNo || currentPaymentNo;
     if (pid) {
-      const p = await api('GET', '/payment/payments?paymentNo=' + encodeURIComponent(pid));
+      const p = await api('GET', '/payment/api/payments/' + encodeURIComponent(pid));
       if (p.status === 200 && p.data) {
         document.getElementById('t-paymentStatus').textContent = p.data.status;
         document.getElementById('t-paymentStatus').className = 'v st st-' + p.data.status;

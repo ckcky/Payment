@@ -723,7 +723,64 @@
     surefire XML 口径 `order-service` = **19 文件 / 76 用例 / 0F / 0E**（含新增 3）、
     `reconciliation-service` = **28 文件 / 161 用例 / 0F / 0E**（含新增 4）。
     唯一 `[ERROR]` 行仍是已知环境噪声。
-- [ ] T23 `deployment/mock-channel-web/`、`deployment/e2e-tests/`、`deployment/demo/`、`deployment/performance/`：迁移 API 调用、回调和演示脚本。依赖：T21。追溯：FR-011/015。
+- [x] T23 `deployment/mock-channel-web/`、`deployment/e2e-tests/`、`deployment/demo/`、`deployment/performance/`：迁移 API 调用、回调和演示脚本。依赖：T21。追溯：FR-011/015。
+  - **为什么这一层不能漏**：deployment 是**唯一的真实调用方集合**——单测里没有任何一条会打到
+    HTTP 路径，Feign 路径也只在运行时才解析。路径改错的表现是「demo 脚本 404 / 沙箱回调打不进来」，
+    而 CI 全绿。本 Task 的判据是**字符串级负向扫描**（见下方复核），不是「看起来改了」。
+  - **① 回调入口改名（B4/B5 的部署侧连带）**：`/internal/channels/{CODE}/callback`
+    → `/callbacks/channels/{CODE}`，共 6 个文件 12 处：
+    - `demo/start-tunnel.sh`（4 处：说明、回调地址、`PAYMENT_CHANNEL_NOTIFY_URL` 示例、curl 探针）
+    - `demo/stripe-listen.sh`（`CALLBACK_PATH`）
+    - `demo/README.md`（4 处：启动参数、隧道动线、curl 探针、沙箱动线）
+    - `start-all.sh`、`start-container.sh`（缺值时的提示文案）
+    - `docker-compose.yml`（`PAYMENT_CHANNEL_NOTIFY_URL` 示例）
+    - **未改**：`mock-channel-web` 的两个 `*CallbackProxy` 在 T12 已改（`/callbacks/channels/MOCK`）。
+  - **② payment 域端点重建的部署侧连带**（**T19 的路径一次性替换没有回头改这些**）：
+    | 文件 | 旧 | 新 |
+    |---|---|---|
+    | `demo/scenario-payment-unknown.sh`（2 处） | `$PAYMENT_URL/payments?paymentNo=X` | `$PAYMENT_URL/api/payments/X` |
+    | `demo/scenario-payment-unknown.sh`（2 处） | `$PAYMENT_URL/payments/X/resolve` | `$PAYMENT_URL/api/payments/X/resolve` |
+    | `demo/scenario-refund.sh`（2 处） | `$PAYMENT_URL/payments?paymentNo=X` | `$PAYMENT_URL/api/payments/X` |
+    | `demo/scenario-routing.sh`（1 处） | `$PAYMENT_URL/payments?paymentNo=$1` | `$PAYMENT_URL/api/payments/$1` |
+    | `demo/traffic-gen.sh`（1 处 + 1 注释） | `${PAYMENT_URL}/payments/X/resolve` | `${PAYMENT_URL}/api/payments/X/resolve` |
+    | `demo/scenario-refund.sh`（2 处） | `$PAYMENT_URL/internal/payments/refunds/X` | `$PAYMENT_URL/api/refunds/X` |
+    | `demo/scenario-routing.sh`（1 处） | 同上 | 同上 |
+    | `e2e-tests/support/Api.java` | `GET /payments?paymentNo=` | `GET /api/payments/{paymentNo}` |
+    | `e2e-tests/support/Api.java` | `POST /payments/{ref}/resolve` | `POST /api/payments/{ref}/resolve` |
+    | `e2e-tests/support/Api.java` | `GET /internal/payments/refunds/{pmrf}` | `GET /api/refunds/{pmrf}` |
+    | `performance/*-loadgen.js` | `GET {REFUND_URL}/internal/payments/refunds/{pmrf}` | `GET {REFUND_URL}/api/refunds/{pmrf}` |
+    | `mock-channel-web/static/demo.html` | `GET /payment/payments?paymentNo=` | `GET /payment/api/payments/` |
+    | `mock-channel-web/static/demo.html` | `GET /payment/internal/payments/refunds/` | `GET /payment/api/refunds/` |
+    - **未改**：`demo/scenario-*.sh` 里 `$ORDER_URL/orders/{orderNo}/payments`（order-service 端点，
+      不在本 Feature 范围）；`mock-channel-web/routing.html` 与 `demo/scenario-routing.sh` 的
+      `/internal/channels/**`（B6/B8 路径零变化）；`GET /internal/payments/unknown`
+      与 `/internal/limits/**`（B7/B8 保留）。
+  - **③ `performance/order-payment-refund-k6.js` 的两处修正（登记在案：修正既有缺陷）**：
+    该脚本（k6 变体）的退款创建仍打 `POST /internal/payments/refunds` —— 这个路径
+    **自 spec 038 起就没有创建映射**（`RefundController` 只有 GET / resolve / callback / facts），
+    即脚本早已 404。同源的 `order-payment-refund-loadgen.js:155` 的注释**明确记录过这个缺陷并修好**，
+    k6 变体被漏掉。本次按 041 权威表修正：创建 → `POST /api/payments/{paymentNo}/refunds`
+    （`paymentNo` 从 body 移到路径，body 去掉 `items` 冗余字段，字段集与 `CreateRefundRequest` 对齐），
+    收敛 → `POST /api/refunds/{refundNo}/resolve`。`performance/generate-chain-report.js`
+    的两条阶段标签同步。
+  - **④ SLO 排除路径同步（ADR-0084 X-2 的最后一处）**：`deployment/prometheus/rules/slo-recording.yml`
+    - **SLO-3（资金入口可用性）**：选择器是 `job=~"order|payment", method="POST"`，**没有 uri 正向过滤**
+      ⇒ 回调改名后 `/callbacks/channels/**` 的 5xx 会被算进 payment 的错误预算（**这是回归，不是遗漏**：
+      旧排除 `uri!~"/internal/channels.*"` 对回调失效）。4 条表达式全部补 `|/callbacks/.*`。
+    - **SLO-1/SLO-2（延迟）**：选择器是 `uri=~"/internal/.*"`，回调改名后**天然不在其中**
+      ⇒ 表达式无需改，只更新文件头注释与 SLO-3 段落注释（原文「排除 /internal/channels/**」已不准确）。
+    - `deployment/grafana/dashboards/payment-arch.json` 的 SLI 面板描述同步（并做 JSON 合法性校验）。
+    - **未改**：`payment-alerts.yml` —— 其表达式只引用 `GET /internal/payments/unknown`（B7 路径不变）。
+  - **⑤ 复核（负向扫描）**：对 `deployment/**`（排除 `target/` 与 `logs/`）扫
+    `internal/payments/refunds`、`internal/channels/{CODE}/callback`、`/payments?paymentNo`、
+    `/payments/pay`、`internal/payments/query-amount`、`internal/payments/refund-attempt`
+    ⇒ **零命中**（唯一命中来自 `deployment/logs/payment-service.log` 的历史运行日志，
+    该目录已被 `.gitignore` 的 `logs/` 忽略，非源码）。
+  - **⑥ 语法与构建校验**：8 个改动 `.sh` 全部 `bash -n` 通过；3 个改动 `.js` 全部 `node --check` 通过；
+    `./mvnw -B -pl deployment/e2e-tests,deployment/mock-channel-web -am -o test`
+    = **EXIT=0 / BUILD SUCCESS**，非噪声 `[ERROR]` 行 0。
+  - **登记在案（属 T27 活文档 sweep）**：`CHANGELOG.md`、`docs/operations/runbook.md`、
+    `docs/architecture/systems/{payment,reconciliation}-service.md` 里的旧端点表述。
 - [ ] T24 旧源码/资源：删除旧顶层包、API、DTO、配置、兼容垫片和对应测试。依赖：T11–T23。追溯：FR-013。验收：负向 `rg` 与编译。
 - [ ] T25 `deployment/architecture-tests/`：新增双域、四层、Controller、Mapper、插件目录门禁及阳性对照。依赖：T24。追溯：FR-014，INV-003/009/010。
 - [ ] T26 相关 `src/test/`：补支付、退款、ChannelOrder、回调、UNKNOWN、账本、MQ、限额与并发幂等用例。依赖：T12/T17/T18/T20。追溯：FR-002–006，INV-001–008。
