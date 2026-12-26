@@ -2,7 +2,8 @@
 #
 # 4 个 SLO 的目标值（[目标]，非实测）固化在本文件的分母里：
 #   SLO-1 同步查询延迟 P99 ≤ 500ms（30 天，只读入口 /internal/**，method=GET）
-#   SLO-2 同步命令延迟 P99 ≤ 1s  （30 天，排除 /internal/channels/**——渠道回调由对端计时）
+#   SLO-2 同步命令延迟 P99 ≤ 1s  （30 天，选择器 uri=~"/internal/.*"——渠道回调改名到
+#                                  /callbacks/channels/** 后天然不在其中，由对端计时）
 #   SLO-3 资金入口可用性 ≥ 99.9% （30 天，order+payment 两进程的 POST 入口；不含渠道不可用）
 #   SLO-4 账务完整性 ≥ 99%       （非比率型：以「未入账事实绝对条数」Gauge 表达，见下）
 #
@@ -74,14 +75,17 @@ groups:
     interval: 30s
     rules:
       # 资金入口 = order/payment 两进程的全部业务 POST（下单/支付受理/退款受理的超集，
-      # 排除渠道回调与 actuator）；错误 = 服务端 5xx（业务拒绝是正常语义，不计）。
+      # 排除渠道回调（/internal/channels.* 旧面 + /callbacks/.* 新面）与 actuator）；
+      # 错误 = 服务端 5xx（业务拒绝是正常语义，不计）。
+      # spec 041 / T12（ADR-0084 X-2）：回调入口由 /internal/channels/** 迁到 /callbacks/channels/**，
+      # 新路径不再被 /internal/channels.* 命中 ⇒ 不补即把「对端的 5xx」算进 payment 的错误预算。
       - record: slo:availability_error_ratio
-        expr: sum(rate(http_server_requests_seconds_count{job=~"order|payment", method="POST", uri!~"/internal/channels.*|/actuator.*", status=~"5.."}[1h]))
-          / sum(rate(http_server_requests_seconds_count{job=~"order|payment", method="POST", uri!~"/internal/channels.*|/actuator.*"}[1h]))
+        expr: sum(rate(http_server_requests_seconds_count{job=~"order|payment", method="POST", uri!~"/internal/channels.*|/callbacks/.*|/actuator.*", status=~"5.."}[1h]))
+          / sum(rate(http_server_requests_seconds_count{job=~"order|payment", method="POST", uri!~"/internal/channels.*|/callbacks/.*|/actuator.*"}[1h]))
         labels: { group: "payment_entry", window: "1h" }
       - record: slo:availability_error_ratio
-        expr: sum(rate(http_server_requests_seconds_count{job=~"order|payment", method="POST", uri!~"/internal/channels.*|/actuator.*", status=~"5.."}[6h]))
-          / sum(rate(http_server_requests_seconds_count{job=~"order|payment", method="POST", uri!~"/internal/channels.*|/actuator.*"}[6h]))
+        expr: sum(rate(http_server_requests_seconds_count{job=~"order|payment", method="POST", uri!~"/internal/channels.*|/callbacks/.*|/actuator.*", status=~"5.."}[6h]))
+          / sum(rate(http_server_requests_seconds_count{job=~"order|payment", method="POST", uri!~"/internal/channels.*|/callbacks/.*|/actuator.*"}[6h]))
         labels: { group: "payment_entry", window: "6h" }
       - record: slo:availability_ratio
         expr: 1 - slo:availability_error_ratio

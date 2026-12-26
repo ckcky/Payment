@@ -13,6 +13,11 @@ jobs:
   e2e:
     runs-on: ubuntu-latest
     timeout-minutes: 45
+    # 清库环境硬门禁（ADR-0084 决策 4；spec 041 / T20）：demo/reset.sh 是 fail-closed 的——
+    # 必须显式声明 APP_ENV=development|test，缺失或为其他值一律拒绝且零删除。
+    # CI 是「一次性 test 环境」，故在 job 级统一注入 APP_ENV=test。
+    env:
+      APP_ENV: test
     # ── 依赖就绪（MySQL + Redis）─────────────────────────────────────────
     # 用 service container 而非宿主 systemd：宿主 ubuntu-24.04 镜像的 mysql 包
     # root@localhost 默认走 auth_socket/caching_sha2，`sudo mysql` 无密码连接自
@@ -77,18 +82,27 @@ jobs:
       # 两者原先都缺失：workflow 只 CREATE DATABASE，从不建表 → 服务起来后
       # 首个业务请求即报 "Table doesn't exist"。
       #
-      # 重放范围（与 demo/reset.sh 同口径 + 027）：
+      # 重放范围（与 deployment/demo/reset.sh 同口径，单一真相源）：
       #   ① NN-*.sql（01–10）——「全量 schema」，各文件自带 CREATE DATABASE + USE，
       #      已吸收 015/016/018/019 的变更（如 transaction_refunds、attempt_type、
       #      order_item_no 均已在 01/03 内），故不再单独重放那批存量迁移脚本
       #      （它们前置 USE、依赖 DATABASE()，无库时会报 1046）。
-      #   ② 027-user-payment-limit.sql——同样是自带 CREATE DATABASE 的幂等全量脚本，
-      #      其 3 张限额表尚未并入 03，必须显式重放（否则 spec 027 相关用例全红）。
+      #   ② NNN-*.sql 可重放增量（032 起自带 USE + information_schema 守卫，全新库无害 no-op）：
+      #      必须显式登记，否则 03-payment-schema.sql 的历史形态（payment_attempts /
+      #      payments.current_attempt_id）不会被 041 收敛成 channel_orders / payments.channel_no，
+      #      createPayment 直接 500（spec 041 / T28 实测复现，master verify.yml 与 e2e.yml 均漏放）。
+      #      清单与 reset.sh 的 for f in ... 保持一致；新增迁移须同步登记两处。
       - name: Create schemas & apply DDL
         run: |
-          for f in deployment/schema/[0-9][0-9]-*.sql deployment/schema/027-*.sql; do
+          for f in deployment/schema/[0-9][0-9]-*.sql; do
             echo "applying $(basename "$f")"
             mysql -h 127.0.0.1 -uroot -proot < "$f"
+          done
+          for f in 027-user-payment-limit.sql 032-reconciliation-statement.sql \
+                   034-pending-postings.sql 037-payment-attempt-channel-no.sql \
+                   041-channel-orders-rename.sql 041-payments-channel-no.sql; do
+            echo "migrating $f"
+            mysql -h 127.0.0.1 -uroot -proot < "deployment/schema/$f"
           done
           mysql -h 127.0.0.1 -uroot -proot -e \
             "SELECT table_schema, COUNT(*) AS tables FROM information_schema.tables \

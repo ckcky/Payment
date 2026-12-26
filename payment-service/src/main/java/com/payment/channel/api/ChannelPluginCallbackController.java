@@ -21,7 +21,7 @@ import java.util.Map;
 
 /**
  * 渠道异步回调的<b>通用插件端点</b>（渠道插件化内核 / SPI-09）：
- * {@code POST /internal/channels/{channelCode}/callback}。
+ * {@code POST /callbacks/channels/{channelCode}}。
  *
  * <h3>本类只做两件事（spec 037 / T5 收口后）</h3>
  * <ol>

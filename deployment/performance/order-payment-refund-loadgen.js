@@ -170,7 +170,7 @@ async function chainOnce(workerId, iter) {
     for (let i = 0; i < 60 &&
          finalStatus !== 'SUCCEEDED' && finalStatus !== 'FAILED' && finalStatus !== 'REJECTED'; i++) {
       await new Promise((r) => setTimeout(r, 250));
-      const rPoll = await request('GET', `${REFUND_URL}/internal/payments/refunds/${pmrf}`);
+      const rPoll = await request('GET', `${REFUND_URL}/api/refunds/${pmrf}`);
       if (rPoll.status === 200) { try { finalStatus = JSON.parse(rPoll.body).status; } catch (e) {} }
     }
     if (finalStatus === 'FAILED' || finalStatus === 'REJECTED') { recordError('refund_converge:' + finalStatus); return; }

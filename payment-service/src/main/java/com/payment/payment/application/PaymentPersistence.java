@@ -2,7 +2,7 @@ package com.payment.payment.application;
 
 import com.payment.common.core.error.BizException;
 import com.payment.common.core.error.ErrorCodes;
-import com.payment.channel.application.ChannelResult;
+import com.payment.common.dto.channel.ChannelPayStatus;
 import com.payment.payment.domain.Payment;
 import com.payment.payment.domain.PaymentRepository;
 import com.payment.payment.domain.PaymentStatus;
@@ -93,7 +93,7 @@ public class PaymentPersistence {
             // 并发/重启后撞 uk_payments_idempotency_key：**必须在此处回放库内值并立即返回**。
             //
             // 修复前（FIX-2，2026-09-20 边界复审）：这里只是回查拿到既有支付单，随后**仍继续**
-            // 开第二条渠道单、再 payment.start(新 id)——而既有支付单早已是 PROCESSING，
+            // 开第二条渠道单、再 payment.start(新渠道单号)——而既有支付单早已是 PROCESSING，
             // 于是 start 抛 STATE_TRANSITION_VIOLATION、整个建单事务回滚，
             // **幂等重试被答成状态机错误**。
             return new PendingPayment(outcome.payment(), false);
@@ -106,17 +106,21 @@ public class PaymentPersistence {
      *
      * <p><b>spec 041</b>：渠道单由 {@code ChannelOrderService} 开好后，payment 侧在此
      * 记录「本次走的哪一条渠道单」。已不在 {@code PENDING}（例如幂等重放回来）时幂等跳过，
-     * 不覆盖既有 {@code currentAttemptId}——换一条渠道单等于换一笔渠道流水，是资金事故。</p>
+     * 不覆盖既有 {@code channel_no}——换一条渠道单等于换一笔渠道流水，是资金事故。</p>
      *
-     * @param channelOrderId 渠道单自增 id（库内关联键；对外身份用 {@code channelNo}）
+     * <p><b>spec 041 / T16+T20</b>：关联键由渠道单自增 id 改为<b>业务单号</b>
+     * （{@code CH}+雪花）。{@code payments} 表因此不再持有 {@code channel_orders.id}
+     * ——跨域标识一律业务单号（ADR-0063）。</p>
+     *
+     * @param channelNo 渠道网关业务单号（{@code CH}+雪花）
      */
     @Transactional
-    public Payment attachChannelOrder(Long paymentId, Long channelOrderId) {
+    public Payment attachChannelOrder(Long paymentId, String channelNo) {
         Payment payment = requirePayment(paymentId);
         if (payment.getStatus() != PaymentStatus.PENDING) {
             return payment;
         }
-        payment.start(channelOrderId);
+        payment.start(channelNo);
         return paymentRepository.save(payment);
     }
 
@@ -124,14 +128,19 @@ public class PaymentPersistence {
      * 把权威渠道结果应用到支付单并落库（独立短事务）。
      *
      * <p><b>spec 041</b>：本方法<b>只写 {@code payments}</b>。渠道单的收敛由
-     * {@code ChannelOrderService.converge(orderId, result, retries)} 在渠道侧事务内完成；
-     * 调用方 MUST 在调用本方法<b>之前</b>完成渠道单收敛（渠道事实先成形，再推进支付状态）。</p>
+     * {@code ChannelOrderService.converge(channelNo, status, reference, reason, retries)}
+     * 在渠道侧事务内完成；调用方 MUST 在调用本方法<b>之前</b>完成渠道单收敛
+     * （渠道事实先成形，再推进支付状态）。</p>
+     *
+     * <p><b>spec 041 / T17</b>：入参是 common-dto 的三档结论 {@link ChannelPayStatus}——
+     * 扣款回执与回调通知两条路径自此共用同一口径，Payment 域不再出现渠道域内部件
+     * {@code ChannelResult}（ADR-0084 plan §2）。</p>
      */
     @Transactional
-    public AppliedPayment applyAndPersist(Long paymentId, ChannelResult result) {
+    public AppliedPayment applyAndPersist(Long paymentId, ChannelPayStatus status, String reason) {
         Payment payment = requirePayment(paymentId);
         PaymentStatus fromStatus = payment.getStatus();
-        boolean changed = PaymentResultApplier.applyPayment(payment, result);
+        boolean changed = PaymentResultApplier.applyPayment(payment, status, reason);
         paymentRepository.save(payment);
         return new AppliedPayment(payment, fromStatus, changed);
     }
@@ -147,7 +156,7 @@ public class PaymentPersistence {
      * <p><b>必须回传「是否真的新建」</b>（FIX-2）：调用方据此在重复时<b>立即回放库内值</b>。
      * 只返回 {@code Payment} 无法区分「刚插入的」与「回查到的」。</p>
      *
-     * <p><b>不引入 UPSERT</b>：{@code status} / {@code currentAttemptId} / 渠道结果都是
+     * <p><b>不引入 UPSERT</b>：{@code status} / {@code channel_no} / 渠道结果都是
      * <b>不可被后来请求覆盖</b>的字段，{@code ON DUPLICATE KEY UPDATE} 会把这些一并改写，
      * 直接毁掉首次事实。</p>
      */

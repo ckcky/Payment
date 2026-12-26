@@ -28,13 +28,14 @@ class PaymentRefundServiceTest {
     private final InMemoryChannelOrderRepository attempts = new InMemoryChannelOrderRepository();
 
     private PaymentRefundService service(MockChannelAdapter channel) {
-        return new PaymentRefundService(repository, attempts, channel, new NoopBusinessMetrics(),
-                new StructuredAuditLogger());
+        // spec 041 / T18：退款尝试编排只经门面（生效渠道事实 + 退款调用 + 渠道单落库）
+        return new PaymentRefundService(repository, com.payment.payment.support.PaymentTestStack.gatewayOver(channel, attempts),
+                new NoopBusinessMetrics(), new StructuredAuditLogger());
     }
 
     private Payment succeededPayment() {
         Payment payment = new Payment("txn-1", "order-1", "user-1", 100, "CNY", "idem-1");
-        payment.start(1L);
+        payment.start("CH-REF-1");
         payment.succeed();
         Payment saved = repository.save(payment);
         // Feature 028 / FR-005 / INV-6：退款渠道取自被退支付单的**生效支付渠道**记录
@@ -118,5 +119,6 @@ class PaymentRefundServiceTest {
                 .isEqualTo(ErrorCodes.STATE_TRANSITION_VIOLATION);
     }
 
-    // 退款尝试收敛（fix）的单元测试见 RefundAttemptSettlementServiceTest。
+    // 退款渠道单收敛（spec 041 / T18 起归位渠道域）的单元测试见
+    // com.payment.channel.application.RefundChannelConvergenceTest。
 }

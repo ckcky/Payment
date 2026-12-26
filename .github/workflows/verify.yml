@@ -80,13 +80,21 @@ jobs:
           [ "$ok" = "1" ] || { echo "Redis 未就绪"; exit 1; }
           echo "MySQL / Redis 就绪"
 
-      # 建库 + 重放业务表 DDL（与 e2e.yml 同路径，原先只建库不建表）
-      # NN-*.sql 为全量 schema（已吸收 015/016/018/019）；027 单独重放（限额表未并入 03）
+      # 建库 + 重放业务表 DDL（与 e2e.yml / deployment/demo/reset.sh 同口径，单一真相源）
+      # NN-*.sql 为全量 schema（已吸收 015/016/018/019）；
+      # NNN-*.sql 可重放增量必须显式登记，否则 041 的 channel_orders 正名与
+      # payments.channel_no 迁移不会生效 ⇒ createPayment 500（spec 041 / T28 实测复现）。
       - name: Create schemas & apply DDL
         run: |
-          for f in deployment/schema/[0-9][0-9]-*.sql deployment/schema/027-*.sql; do
+          for f in deployment/schema/[0-9][0-9]-*.sql; do
             echo "applying $(basename "$f")"
             mysql -h 127.0.0.1 -uroot -proot < "$f"
+          done
+          for f in 027-user-payment-limit.sql 032-reconciliation-statement.sql \
+                   034-pending-postings.sql 037-payment-attempt-channel-no.sql \
+                   041-channel-orders-rename.sql 041-payments-channel-no.sql; do
+            echo "migrating $f"
+            mysql -h 127.0.0.1 -uroot -proot < "deployment/schema/$f"
           done
 
       - name: Start Nacos (standalone)

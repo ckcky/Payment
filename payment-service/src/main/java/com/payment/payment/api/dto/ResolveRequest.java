@@ -2,7 +2,7 @@ package com.payment.payment.api.dto;
 
 import com.payment.common.core.error.BizException;
 import com.payment.common.core.error.ErrorCodes;
-import com.payment.channel.application.ChannelResult;
+import com.payment.common.dto.channel.ChannelPayStatus;
 import jakarta.validation.constraints.NotNull;
 import jakarta.validation.constraints.Pattern;
 
@@ -15,10 +15,14 @@ public record ResolveRequest(
         String channelReference,
         String reason) {
 
-    public ChannelResult toResult() {
+    /**
+     * 权威结论 → 跨域三档口径（spec 041 / T17）：接入层只说 common-dto，
+     * 不再产出渠道域内部件 {@code ChannelResult}（ADR-0084 plan §2）。
+     */
+    public ChannelPayStatus toStatus() {
         return switch (result) {
-            case "SUCCESS" -> ChannelResult.success(channelReference);
-            case "FAILURE" -> ChannelResult.businessFailure(channelReference, reason);
+            case "SUCCESS" -> ChannelPayStatus.SUCCESS;
+            case "FAILURE" -> ChannelPayStatus.FAILURE;
             default -> throw BizException.of(ErrorCodes.INVALID_ARGUMENT, "invalid result: " + result);
         };
     }

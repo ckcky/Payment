@@ -1,19 +1,17 @@
 package com.payment.payment.application.reliability;
 
-import com.payment.common.core.dye.DyeMode;
+import com.payment.common.dto.channel.ChannelPayStatus;
+import com.payment.common.dto.channel.ChannelQueryCommand;
+import com.payment.common.dto.channel.ChannelQuerySnapshot;
+import com.payment.common.dto.channel.ChannelTarget;
+import com.payment.common.core.error.BizException;
+import com.payment.common.core.error.ErrorCodes;
 import com.payment.common.core.observability.BusinessMetrics;
 import com.payment.payment.application.PaymentUnknownResolutionService;
 import com.payment.channel.application.port.ChannelGateway;
-import com.payment.channel.application.ChannelResult;
-import com.payment.channel.application.PaymentChannel;
-import com.payment.channel.application.QueryStatusRequest;
 import com.payment.payment.domain.Payment;
-import com.payment.channel.domain.ChannelOrder;
-import com.payment.channel.domain.ChannelOrderRepository;
-import com.payment.channel.domain.ChannelOrderStatus;
 import com.payment.payment.domain.PaymentRepository;
 import com.payment.payment.domain.PaymentStatus;
-import java.util.Comparator;
 import org.springframework.stereotype.Service;
 
 /**
@@ -34,6 +32,13 @@ import org.springframework.stereotype.Service;
  * 已记录的 {@code channel_orders.channel_code}，经 {@link ChannelGateway} 精确查询——
  * <b>绝不调 Router</b>。若用 Router 重新选路，UNKNOWN 支付可能被换个渠道去问，
  * 那等于去问一个从未受理过这笔交易的渠道（必然查不到，或更糟：查到别人的交易）。</p>
+ *
+ * <h3>spec 041 / T18：本类不再接触渠道单（INV-003）</h3>
+ * <p>改造前本类持有 {@code ChannelOrderRepository}，自己 {@code findByPaymentNo} 筛
+ * 「非 PENDING、渠道码非空、id 最小」那一行并读它的四个字段——那是 <b>Payment 读 ChannelOrder</b>，
+ * 违反 INV-003。筛选规则（哪些行算「已记录」、多条时取哪一条）是<b>渠道单语义</b>，
+ * 现已收进 {@link ChannelGateway#recordedPayTarget}；本类只拿一个
+ * {@link ChannelTarget} 事实（渠道单号 / 渠道码 / 渠道引用 / 落库模态，四者同源）。</p>
  */
 @Service
 public class ChannelQueryService {
@@ -44,23 +49,18 @@ public class ChannelQueryService {
             org.slf4j.LoggerFactory.getLogger(ChannelQueryService.class);
 
     private final PaymentRepository paymentRepository;
-    private final ChannelOrderRepository attemptRepository;
     /** 渠道网关门面（spec 037 / FR-007 / INV-1）：按<b>已记录</b>渠道码精确查询，门面不重新选路（INV-6）。 */
     private final ChannelGateway channelGateway;
     private final PaymentUnknownResolutionService resolution;
     private final ReliabilityConfig config;
     private final BusinessMetrics metrics;
 
-    /** 生产主构造：Spring 必须确定地选它（另有测试用兼容构造，故显式标注）。 */
-    @org.springframework.beans.factory.annotation.Autowired
     public ChannelQueryService(PaymentRepository paymentRepository,
-                               ChannelOrderRepository attemptRepository,
                                ChannelGateway channelGateway,
                                PaymentUnknownResolutionService resolution,
                                ReliabilityConfig config,
                                BusinessMetrics metrics) {
         this.paymentRepository = paymentRepository;
-        this.attemptRepository = attemptRepository;
         this.channelGateway = channelGateway;
         this.resolution = resolution;
         this.config = config;
@@ -68,29 +68,7 @@ public class ChannelQueryService {
     }
 
     /**
-     * 兼容构造（Feature 028 / FR-036 / SC-012）：保留既有「单通道」签名（4 参 + 指标），
-     * 内部包装为「单通道门面」——既有测试零改动。
-     *
-     * <p>attempt 仓储取不到时用「恒返回该单通道」的退化门面：既有单测不落 attempt 行，
-     * 语义与改造前（直接持有 channel 单例）完全一致。</p>
-     */
-    public ChannelQueryService(PaymentRepository paymentRepository,
-                               PaymentChannel singleChannel,
-                               PaymentUnknownResolutionService resolution,
-                               ReliabilityConfig config,
-                               BusinessMetrics metrics) {
-        this(paymentRepository, null,
-                ChannelGateway.ofSingleChannel(singleChannel),
-                resolution, config, metrics);
-        this.fallbackChannelCode = singleChannel.channelCode() == null
-                ? "MOCK" : singleChannel.channelCode().toUpperCase();
-    }
-
-    /** 兼容路径的渠道兜底码（仅当 attempt 仓储为 null 时使用，即既有单测场景）。 */
-    private String fallbackChannelCode;
-
-    /**
-     * 毒丸一次性告警守卫（spec 034 / 诊断②）：无 recorded attempt 的脏数据单每次扫描都会
+     * 毒丸一次性告警守卫（spec 034 / 诊断②）：无 recorded 渠道单的脏数据单每次扫描都会
      * 在 resolveRecordedTarget 抛错——修复前会让整轮 abort 且每 15s 刷一次栈；
      * 现单条隔离，同一单只 warn 一次（进程内去重，计数器照常累计）。
      */
@@ -132,45 +110,50 @@ public class ChannelQueryService {
      * @return true = 本轮收敛为终态
      */
     private boolean queryOnce(Payment payment) {
-        RecordedTarget target = resolveRecordedTarget(payment);
+        ChannelTarget target = resolveRecordedTarget(payment);
         payment.recordQueryAttempt();
         paymentRepository.save(payment);
-        // spec 030 / FR-270（T60）：查询必须带**渠道交易号**（attempt.channel_reference）。
+        // spec 030 / FR-270（T60）：查询必须带**渠道交易号**（渠道单的 channel_reference）。
         // 修复前传的是平台侧 transactionId——拿平台号去问渠道，渠道定位不到原交易，
         // 主动查询因此永远收敛不了（C-12 / S21）。
-        QueryStatusRequest queryRequest = new QueryStatusRequest(payment.getPaymentNo(),
-                payment.getTransactionId(), payment.getIdempotencyKey(), target.channelReference());
+        // spec 041 / T18：契约改为 common-dto 的 ChannelQueryCommand（**以 channelNo 为主键**，FR-005）
+        // 与 ChannelQuerySnapshot；门面在网关域内翻译成渠道域内部件。
         // spec 030 / FR-271（T61）：反向路径没有入站请求，ThreadLocal 为空——
         // 必须用**落库的模态**包裹渠道调用，否则沙箱单会退化成 mock 查询。
-        // spec 037 / T5b（FR-013）：模态的**施加**已收进门面（网关域），本类只回答
-        // 「这一笔当初记的是哪种模态」，不再自己读染色上下文。
+        // spec 037 / T5b（FR-013）：模态的**施加**已收进门面（网关域），本类只把
+        // 事实里带的模态交给门面，不再自己读染色上下文。
         // spec 035 §5.2 / A-03：渠道出站调用进 channel_request{channelCode,result}；
         // 渠道契约（PaymentChannel javadoc）规定超时/断连/不完整响应 MUST 映射 UNKNOWN，
         // 故 UNKNOWN 结果与通信异常均计入 channel_timeout{channelCode}（唯一可观测代理，目录已注明）。
         String channelCode = target.channelCode();
         metrics.counter("payment.query", 1.0, "module", MODULE);
-        ChannelResult result;
+        ChannelQueryCommand queryCommand = new ChannelQueryCommand(target.channelNo(),
+                payment.getPaymentNo(), channelCode, payment.getTransactionId(),
+                payment.getIdempotencyKey(), target.channelReference());
+        ChannelQuerySnapshot snapshot;
         try {
-            result = channelGateway.query(channelCode, target.mode(), queryRequest);
+            snapshot = channelGateway.query(queryCommand, target.mode());
         } catch (RuntimeException ex) {
             metrics.counter("channel_request", 1.0, "channelCode", channelCode, "result", "exception");
             metrics.counter("channel_timeout", 1.0, "channelCode", channelCode);
             throw ex;
         }
         metrics.counter("channel_request", 1.0, "channelCode", channelCode,
-                "result", switch (result.status()) {
+                "result", switch (snapshot.status()) {
                     case SUCCESS -> "success";
                     case FAILURE -> "failed";
                     case UNKNOWN -> "unknown";
                 });
-        if (result.status() == ChannelResult.Status.UNKNOWN) {
+        if (snapshot.status() == ChannelPayStatus.UNKNOWN) {
             metrics.counter("channel_timeout", 1.0, "channelCode", channelCode);
         }
-        if (result.status() != ChannelResult.Status.UNKNOWN) {
+        if (snapshot.status() != ChannelPayStatus.UNKNOWN) {
             // spec 041 / FR-022：一律按业务单号寻址（数值主键不再出应用服务边界，ADR-0063）。
             // 收敛服务返回的是**收敛后**的支付单，据此回答「是否已脱离 UNKNOWN」。
-            return resolution.resolve(payment.getPaymentNo(), result).getStatus()
-                    != com.payment.payment.domain.PaymentStatus.UNKNOWN;
+            // spec 041 / T18：查询结果本身就是 common-dto 三档结论，不再需要本地映射。
+            return resolution.resolve(payment.getPaymentNo(), snapshot.status(),
+                    snapshot.channelTransactionId(), snapshot.reason()).getStatus()
+                    != PaymentStatus.UNKNOWN;
         }
         if (payment.getQueryAttempts() >= config.getQueryMaxAttempts()) {
             metrics.counter("payment.query_exhausted", 1.0, "module", MODULE);
@@ -196,53 +179,26 @@ public class ChannelQueryService {
     }
 
     /**
-     * 反向路径的调用目标（spec 030 / FR-272）：<b>渠道码</b> + 该 attempt 记录的模态 + 渠道交易号。
-     *
-     * <p>三者<b>必须同源</b>——都取自同一条 attempt 行。分头取会出现「用 A 渠道的码、
-     * 配 B 渠道的模态、查 C 渠道的交易号」这类张冠李戴。</p>
-     *
-     * <p>spec 037 / T4：承载 <b>渠道码字符串</b>而非渠道实现——实现由门面在调用时解析
-     * （{@link ChannelGateway#query}），本类因此不持有任何渠道类型。</p>
-     */
-    private record RecordedTarget(String channelCode, DyeMode mode, String channelReference) {
-    }
-
-    /**
-     * 解析该支付单<b>已记录</b>的渠道（INV-6）：取 {@code attempt_type=PAYMENT} 的那一行的
-     * {@code channel_code}，经注册表取实现；同时带出该行的模态与渠道交易号（FR-272）。
+     * 解析该支付单<b>已记录</b>的渠道（INV-6）：渠道码 + 渠道单业务单号 + 渠道交易号 + 落库模态，
+     * 四者<b>同源</b>取自同一条渠道单行（由 {@link ChannelGateway#recordedPayTarget} 保证）。
      *
      * <p><b>确定性排序（FR-272，修 S22）</b>：改造前这里是无 {@code ORDER BY} 的
-     * {@code findFirst()}——同一支付单有多条 attempt 时，选到哪条<b>取决于数据库返回顺序</b>，
-     * 于是「查哪个渠道」这个决定变得不可复现。现按 {@code id} 升序取第一条（最先建的那次交互）。</p>
-     *
-     * <p><b>模态取自同一行</b>（FR-154）：{@code extra_json} 的 {@code channelMode} 键，
-     * 经 {@link ChannelOrder#getChannelMode()} 读取（四类坏数据一律 {@link DyeMode#MOCK}）。</p>
+     * {@code findFirst()}——同一支付单有多条渠道单时，选到哪条<b>取决于数据库返回顺序</b>，
+     * 于是「查哪个渠道」这个决定变得不可复现。排序规则现已收进渠道域（按主键升序取最先建的那条）。</p>
      *
      * <p>找不到记录行时抛 {@code INTERNAL_ERROR}（FR-273）——不回落默认渠道，因为
      * 「不知道这单走的哪个渠道」时去问任何一个渠道都是无意义甚至有害的
      * （可能污染别的渠道的事实）。</p>
+     *
+     * <p>spec 037 / T4：先验校验（INV-6）——「可不可以解析」必须在此刻答完，
+     * 调用方紧接着就要 {@code recordQueryAttempt()}，脏数据不得消耗查询次数。</p>
      */
-    private RecordedTarget resolveRecordedTarget(Payment payment) {
-        // 兼容路径（既有单测未接 attempt 仓储）：直接用单通道——语义等同改造前的单例注入
-        if (attemptRepository == null) {
-            return new RecordedTarget(fallbackChannelCode, DyeMode.MOCK, null);
-        }
-        ChannelOrder attempt = attemptRepository.findByPaymentNo(payment.getPaymentNo()).stream()
-                .filter(a -> ChannelOrder.TYPE_PAYMENT.equals(a.getAttemptType()))
-                .filter(a -> a.getStatus() != ChannelOrderStatus.PENDING)
-                .filter(a -> a.getChannelCode() != null && !a.getChannelCode().isBlank())
-                // 确定性排序：同一支付单多条 attempt 时恒取 id 最小（最先建）的那条
-                .sorted(Comparator.comparing(ChannelOrder::getId,
-                        Comparator.nullsLast(Comparator.naturalOrder())))
-                .findFirst()
-                .orElseThrow(() -> com.payment.common.core.error.BizException.of(
-                        com.payment.common.core.error.ErrorCodes.INTERNAL_ERROR,
+    private ChannelTarget resolveRecordedTarget(Payment payment) {
+        ChannelTarget target = channelGateway.recordedPayTarget(payment.getPaymentNo())
+                .orElseThrow(() -> BizException.of(ErrorCodes.INTERNAL_ERROR,
                         "no recorded channel for payment " + payment.getPaymentNo()
                                 + "; query must not pick an arbitrary channel"));
-        // spec 037 / T4：先验校验（INV-6）。解析本身由门面在 query 时做，但「可不可以解析」
-        // 必须在此刻答完——调用方紧接着就要 recordQueryAttempt()，脏数据不得消耗查询次数。
-        channelGateway.requireRegistered(attempt.getChannelCode());
-        return new RecordedTarget(attempt.getChannelCode(),
-                attempt.getChannelMode(), attempt.getChannelReference());
+        channelGateway.requireRegistered(target.channelCode());
+        return target;
     }
 }

@@ -6,7 +6,7 @@ import com.payment.common.core.observability.BusinessMetrics;
 import com.payment.common.core.trace.TraceContext;
 import com.payment.channel.application.ChannelRegistry;
 import com.payment.channel.application.ChannelRouter;
-import com.payment.channel.application.RouteContext;
+import com.payment.common.dto.channel.ChannelRouteContext;
 import com.payment.channel.infra.config.RoutingProperties;
 import java.util.ArrayList;
 import java.util.Comparator;
@@ -64,7 +64,7 @@ public class ConfiguredChannelRouter implements ChannelRouter {
     }
 
     @Override
-    public String route(RouteContext context) {
+    public String route(ChannelRouteContext context) {
         Set<String> registered = registry.registeredCodes();
 
         // ① 灰度关闭：回落旧行为，渠道码必填

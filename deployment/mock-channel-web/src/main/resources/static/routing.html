@@ -69,7 +69,7 @@
   <div class="pa-main">
     <div style="font-size:22px;font-weight:600">③ 演示开关（仅 demo profile）</div>
     <div style="font-size:14px;color:var(--pa-ink-2);margin-top:6px;margin-bottom:16px">
-      <code>POST /internal/channels/{code}/status</code> —— 覆盖配置的可用性，用于手工制造 DEGRADED / DOWN 场景。
+      <code>POST /internal/channels/{channelCode}/availability</code> —— 覆盖配置的可用性，用于手工制造 DEGRADED / DOWN 场景。
       只在内存生效，<strong>重启即回到配置值</strong>，不落库、不泄漏成持久状态。
     </div>
     <div class="rt-toggle" id="switches"></div>
@@ -211,7 +211,7 @@
       var b = e.target.closest('button[data-st]');
       if (!b) return;
       var code = b.getAttribute('data-code'), st = b.getAttribute('data-st');
-      PA.api('POST', '/proxy/payment/internal/channels/' + code + '/status', { status: st }).then(function (r) {
+      PA.api('POST', '/proxy/payment/internal/channels/' + code + '/availability', { status: st }).then(function (r) {
         if (!r.ok) { PA.toast(code + ' → ' + st + ' 失败（' + r.status + '）', 'bad'); PA.log('失败: ' + r.text, 'err'); return; }
         PA.toast(code + ' → ' + st + ' 已生效（重启复位）', 'ok');
         PA.log('可用性覆盖 ' + code + ' = ' + st);

@@ -16,7 +16,7 @@
 set -euo pipefail
 
 PORT="${PAYMENT_SERVICE_PORT:-8084}"
-CALLBACK_PATH="/internal/channels/STRIPE/callback"
+CALLBACK_PATH="/callbacks/channels/STRIPE"
 STRIPE_DIR="${HOME}/.workbuddy/binaries/stripe"
 STRIPE_BIN="${STRIPE_DIR}/stripe.exe"
 CLI_VERSION="v1.51.1"

@@ -34,7 +34,7 @@ class WechatCallbackParseTest {
     private static final String PLATFORM_SERIAL = "PLATFORM_SERIAL_0001";
     private static final String RESOURCE_NONCE = "abcdef123456";
     private static final String ASSOCIATED_DATA = "transaction";
-    private static final String NOTIFY = "https://example.com/internal/channels/WECHAT/callback";
+    private static final String NOTIFY = "https://example.com/callbacks/channels/WECHAT";
 
     private static KeyPair platformKeyPair;
     private static String platformPublicKeyPem;

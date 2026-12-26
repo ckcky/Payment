@@ -8,7 +8,7 @@
 #   ③ 成败按概率分流（默认 92% 成功 / 3% 失败 / 5% UNKNOWN）：
 #        SUCCESS → POST {demo}/mock-channel/callback（渠道代签回调 → 订单 PAID+扣库存）
 #        FAILURE → 同上（status=FAILURE，仅支付单 FAILED，不动订单）
-#        UNKNOWN → 同上（status=UNKNOWN），延迟 2s 后 POST /internal/payments/{no}/resolve 收敛
+#        UNKNOWN → 同上（status=UNKNOWN），延迟 2s 后 POST /api/payments/{no}/resolve 收敛
 #   ④ 每第 N 笔（默认 10%）执行「换渠道再付」：同订单再建一张支付单并回调成功
 #      （INV-2 演示：一交易多支付单，旧单保留 FAILED）
 #
@@ -170,7 +170,7 @@ while :; do
           -H 'Content-Type: application/json' \
           -H "X-Admin-Token: ${PAYMENT_ADMIN_TOKEN:-demo-admin-token}" \
           -d "{\"result\":\"SUCCESS\",\"channelReference\":\"resolve-$paymentNo\"}" \
-          "${PAYMENT_URL}/payments/$paymentNo/resolve" ) &
+          "${PAYMENT_URL}/api/payments/$paymentNo/resolve" ) &
       ;;
   esac
 

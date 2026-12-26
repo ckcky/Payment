@@ -9,7 +9,7 @@ import com.payment.common.core.observability.NoopBusinessMetrics;
 import com.payment.common.core.observability.StructuredAuditLogger;
 import com.payment.channel.application.ChannelCallbackHandler;
 import com.payment.channel.application.ChannelRegistry;
-import com.payment.channel.application.ChannelResult;
+import com.payment.common.dto.channel.ChannelPayStatus;
 import com.payment.channel.application.spi.ChannelCallbackEnvelope;
 import com.payment.channel.infra.plugins.alipay.AlipayChannelAdapter;
 import com.payment.channel.infra.plugins.alipay.AlipayGateway;
@@ -115,7 +115,8 @@ class PaymentCallbackPathParityTest {
                 .register(AlipayChannelAdapter.CODE, alipay)
                 .register(MockChannelAdapter.CODE, new MockChannelAdapter(MockChannelAdapter.Scenario.SUCCESS));
         PaymentResultPort port = new DefaultPaymentResultPort(stack.callback, null,
-                payments, attempts, new NoopBusinessMetrics(), new StructuredAuditLogger());
+                payments, PaymentTestStack.gatewayOver(attempts),
+                new NoopBusinessMetrics(), new StructuredAuditLogger());
         handler = new ChannelCallbackHandler(registry, port, new NoopBusinessMetrics());
     }
 
@@ -126,12 +127,16 @@ class PaymentCallbackPathParityTest {
 
     /** 每段测试前重置成同一张 PROCESSING 单（两条路径从同一状态出发才谈得上可比）。 */
     private void resetPayment() {
-        payments.save(Payment.rehydrate(1L, PAYMENT_NO, "TX-1", "ORDER-1", "user-1",
-                10_00L, "CNY", "idem-1", PaymentStatus.PROCESSING, 10L, null, 0, null, 0, 1, "M001"));
-        attempts.save(ChannelOrder.rehydrate(10L, PAYMENT_NO, "ALIPAY", 0,
+        // spec 041 / T16+T20：payment 记的是渠道单**业务单号**（CH+雪花），不再是 channel_orders.id。
+        // 故先造渠道单、取它的 channelNo，再据此重建支付单——两者必须指向同一条渠道交互，
+        // 否则回调/收敛路径会因「找不到渠道单」而静默不动。
+        ChannelOrder order = attempts.save(ChannelOrder.rehydrate(10L, PAYMENT_NO, "ALIPAY", 0,
                 Instant.now().minusSeconds(60), null, null, ChannelOrderStatus.ACCEPTED,
                 null, null, 1, "PAYMENT", 10_00L, "CNY",
                 Map.of(ChannelOrder.CHANNEL_MODE_KEY, "SANDBOX")));
+        payments.save(Payment.rehydrate(1L, PAYMENT_NO, "TX-1", "ORDER-1", "user-1",
+                10_00L, "CNY", "idem-1", PaymentStatus.PROCESSING, order.getChannelNo(),
+                null, 0, null, 0, 1, "M001"));
     }
 
     private PaymentStatus status() {
@@ -302,10 +307,10 @@ class PaymentCallbackPathParityTest {
     // ---- ⑥ 两路径共享同一收敛链路（结构证据） ----
 
     @Test
-    @DisplayName("两条路径共用同一 handleCallback：ChannelResult 语义决定结果，而非路径来源 [FR-205]")
+    @DisplayName("两条路径共用同一 handleCallback：渠道三档结论语义决定结果，而非路径来源 [FR-205]")
     void resultSemanticsDecideOutcomeNotThePath() {
-        // 同一 ChannelResult 直接喂给共享的收敛服务，结果与经 notify 映射出来的完全一致
-        stack.callback.handleCallback(PAYMENT_NO, ChannelResult.success("ch-1"));
+        // 同一渠道三档结论直接喂给共享的收敛服务，结果与经 notify 映射出来的完全一致
+        stack.callback.handleCallback(PAYMENT_NO, ChannelPayStatus.SUCCESS, "ch-1", null);
         PaymentStatus direct = status();
 
         resetPayment();

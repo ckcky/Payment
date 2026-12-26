@@ -102,7 +102,10 @@ class InternalApiSnapshotTest extends E2eBase {
                     + ", 3, 'CREDIT', 5, 'CNY', NOW())");
             try {
                 String period = "e2e-snap-" + Long.toString(System.currentTimeMillis(), 36);
-                Api.ApiResponse batch = API.auditCreateBatch(period, "ALL", "e2e-snap");
+                // spec 032 实账化：REAL/ALL 建批要求该期间已导入渠道账单（否则 400 STATEMENT_UNAVAILABLE）。
+                // ORPHAN_POSTING 属 CERTIFICATE 核对（CertificateAuditor），用 CERTIFICATE 范围即可，
+                // 不必为一条合成 ORPHAN 夹具伪造账单导入。
+                Api.ApiResponse batch = API.auditCreateBatch(period, "CERTIFICATE", "e2e-snap");
                 String batchNo = batch.json().path("batchNo").asText();
                 JsonNode diffs = API.auditDifferences(batchNo).json();
                 // 按注入 sourceId 精确取样：批内差异按 id 排序且含其他来源（历史数据/并发流量），

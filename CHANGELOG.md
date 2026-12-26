@@ -6,6 +6,22 @@
 
 ---
 
+## [2026-12-26] feat(041)：stage-05 全量收口——Payment/Channel 双域四层治理交付达标 + 退款并发幂等缺口修复 + Demo 回调契约漂移修复（**含破坏性 API 替换，T01~T28 全闭环**）
+
+**性质**：spec 041 的 T26/T28 收口与 stage-05 交付定案（承接 2026-09-26 已合入 master 的 T01~T25/T27）。本轮**未改状态枚举、未改资金模型、未改服务边界**，只补并发幂等缺口、修正演示脚本漂移、回填验收证据并统一 stage-05 文档状态。
+
+- **T26 并发幂等回归与修复（SC-005 / INV-004）**：新增 `FundsIdempotencyConcurrencyTest`（5 用例：8 线程同幂等键建单/退款、确定性撞键回放、回调 3 次吸收 + 不同键反证）。用例暴露 `RefundApplicationService.createRefund` 与 2026-09-20 FIX-2 同族的缺陷——撞 `uk_refunds_idempotency_key` 后仅回查、仍继续 `process()` / `attemptRefund()` ⇒ 并发下 `illegal process from SUCCEEDED` 且可能二次调渠道。修法与 `PaymentPersistence.insertNew` 同口径：`InsertOutcome(refund, newlyCreated)`，命中重复**立即回放库内退款单并结束受理**；**未引入 UPSERT**（业务唯一键确定性，UPSERT 会改写状态与渠道结果等不可覆盖字段）。
+- **CI DDL 重放缺口修复（T28 实测暴露的 P0 交付阻断）**：`.github/workflows/verify.yml` 与 `e2e.yml` 的 `Create schemas & apply DDL` 只重放 `[0-9][0-9]-*.sql` + `027-*`，漏掉 032 起自带 `USE` + `information_schema` 守卫的可重放增量（尤其 `041-channel-orders-rename.sql` / `041-payments-channel-no.sql`）。由于 `03-payment-schema.sql` 仍按历史形态建 `payment_attempts` / `payments.current_attempt_id`，CI 空库里没有 `channel_orders` ⇒ `createPayment` 500 `INTERNAL_ERROR`、`contract-snapshot` 全红（master 09-26 起持续失败）。已按 `deployment/demo/reset.sh` 单一真相源对齐两处工作流的增量登记清单。
+- **L3 API 快照契约基线重录（T28 / CI contract-snapshot）**：041 按 ADR-0063 移除响应中的数值 `id` 并把 `transactionId` 改为 `transactionNo`，`payment-detail.json` / `refund-detail.json` 基线仍在旧口径 ⇒ 契约测试必红。按 `-De2e.update-snapshots=true` 重录两处（仅上述字段变更，`order-detail` / `audit-difference` 零变化）。同时修复 `InternalApiSnapshotTest#auditDifferenceSchemaIsStable` 的 ORPHAN 夹具：spec 032 实账化后 `REAL/ALL` 建批要求期间已导入渠道账单（否则 400 `STATEMENT_UNAVAILABLE`），ORPHAN 属 `CERTIFICATE` 核对，改用 `CERTIFICATE` 范围即可。
+- **Demo 回调契约漂移修复**：spec 041 把回调统一到 `POST /callbacks/channels/{channelCode}` 且按契约返回纯文本 `success`；`demo/scenario-happy-path.sh` 仍按旧端点 `json.loads(d['body'])` 解析 payment JSON，导致 `demo/run-all.sh` 在 happy-path 第 ② 步崩溃。改为校验 `{"upstreamStatus":200,"body":"success"}` 并经 `GET /api/payments/{no}` 查状态；重复回调改用**同渠道引用**（不同引用会被串号校验拒绝）；注明 MOCK 插件验签仍属 ADR-0025 占位、真实渠道插件已验签。
+- **T28 交付实测（全部通过，零回归）**：
+  - `bash deployment/schema-lint.sh` 全过（L-1~L-3）；`APP_ENV=test bash deployment/schema-replay.sh` 在隔离 MySQL 8.0 上 **S_A == S_A' == S_B，678 行结构事实**。
+  - `./mvnw -o -B clean verify -fae`：**17/17 模块 BUILD SUCCESS，1212 tests / 0F / 0E / 0 skipped**（开工基线 1112，净增 100；`payment-service` 559、`architecture-tests` 39/39 含 11 条阳性对照）。
+  - `APP_ENV=development bash deployment/demo/run-all.sh`：**七场景全 PASS**（主链 / 审计 / MQ / 对账 / 路由 / 退款 / UNKNOWN 收敛）；`python deployment/docs-lint.py` **16/16 PASS**。
+- **文档收口**：`041/tasks.md` T25~T28 全勾选；`041/acceptance.md` 回填 SC-001~015 与 §6 交付记录、状态转 Implemented；`041/spec.md`、`docs/specs/README.md`、`docs/architecture/roadmap.md` 同步 041→Implemented 与 stage-05 收口；清理 `035` T74/T81 与 `036` 已转 037 的遗留勾选。ADR-0083 的 `/callbacks/**` 排除路径已落在 `AccessLogProperties` 默认值（ADR 正文按历史决策留痕不回改）。
+
+---
+
 ## [2026-09-25] feat(037)：渠道网关边界收口——出向只经 `ChannelGateway` 门面 + 入向只经 `PaymentNotifyPort` + 存量渠道迁入插件族 + 删除支付宝专属回调端点（**含破坏性端点变更**）
 
 **性质**：Feature 037 实现落地（stage-05）。把渠道网关做成**进程内微服务**：Payment → Channel 的**出向**只经 `ChannelGateway` 门面，Channel → Payment 的**入向**只经 Payment 定义并实现的 `PaymentNotifyPort`，跨域类型一律走 `common-dto`。**零新增微服务、零新增中间件**；破坏性变更 1 处（端点，见下）。

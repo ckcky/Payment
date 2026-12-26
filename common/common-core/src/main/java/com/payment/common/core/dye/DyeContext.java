@@ -10,7 +10,7 @@ package com.payment.common.core.dye;
  * <ul>
  *   <li>{@code null}（未染色）等价于 {@link DyeMode#MOCK}——**安全默认**；</li>
  *   <li><b>反向路径</b>（退款 / 主动查询 / 超时扫描）没有入站请求，ThreadLocal 为空，
- *       MUST 从 {@code payment_attempts.extra_json} 的 {@code channelMode} 落库值还原，
+ *       MUST 从 {@code channel_orders.extra_json} 的 {@code channelMode} 落库值还原，
  *       并用 {@link #runWith} 包裹渠道调用；</li>
  *   <li>用完 MUST {@link #clear()}（尤其线程池复用场景）。</li>
  * </ul>

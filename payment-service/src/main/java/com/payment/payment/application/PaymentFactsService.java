@@ -1,8 +1,8 @@
 package com.payment.payment.application;
 
+import com.payment.channel.application.port.ChannelGateway;
 import com.payment.payment.api.dto.PaymentFactResponse;
 import com.payment.payment.domain.Payment;
-import com.payment.channel.domain.ChannelOrderRepository;
 import com.payment.payment.domain.PaymentRepository;
 import com.payment.payment.domain.PaymentStatus;
 import java.time.LocalDate;
@@ -19,6 +19,9 @@ import org.springframework.stereotype.Service;
  * <p>spec 032 / H-032-1：支持按期间（{@code period}）过滤——period 可解析为日期（YYYY-MM-DD）时，
  * 按 {@code DATE(created_at) = period} 过滤（跨期不重复结算 C-20 的事实侧锚点）；
  * period 缺省（兼容窗口）或不可解析为日期（demo 周期串）时返回全量并 WARN 留痕。</p>
+ *
+ * <p><b>spec 041 / T18</b>：渠道引用经 {@link ChannelGateway#channelOrderTarget} 取
+ * （渠道单事实的唯一入口），本类不再持有 {@code ChannelOrderRepository}（INV-003）。</p>
  */
 @Service
 public class PaymentFactsService {
@@ -26,12 +29,13 @@ public class PaymentFactsService {
     private static final Logger log = LoggerFactory.getLogger(PaymentFactsService.class);
 
     private final PaymentRepository paymentRepository;
-    private final ChannelOrderRepository attemptRepository;
+    /** 渠道网关门面（spec 041 / T18）：渠道单事实的唯一入口。 */
+    private final ChannelGateway channelGateway;
 
     public PaymentFactsService(PaymentRepository paymentRepository,
-                               ChannelOrderRepository attemptRepository) {
+                               ChannelGateway channelGateway) {
         this.paymentRepository = paymentRepository;
-        this.attemptRepository = attemptRepository;
+        this.channelGateway = channelGateway;
     }
 
     /** 返回全部已确认成功的支付事实（无期间过滤，兼容入口）。 */
@@ -64,10 +68,12 @@ public class PaymentFactsService {
     }
 
     private PaymentFactResponse toFact(Payment p) {
-        String channelReference = p.getCurrentAttemptId() == null
+        // spec 041 / T16+T20：按渠道单**业务单号**取渠道引用（payments 不再持有 channel_orders.id）。
+        // spec 041 / T18：反查经门面（INV-003：Payment 不读 ChannelOrder）。
+        String channelReference = p.getCurrentChannelNo() == null
                 ? null
-                : attemptRepository.findById(p.getCurrentAttemptId())
-                        .map(attempt -> attempt.getChannelReference())
+                : channelGateway.channelOrderTarget(p.getCurrentChannelNo())
+                        .map(com.payment.common.dto.channel.ChannelTarget::channelReference)
                         .orElse(null);
         return new PaymentFactResponse(p.getPaymentNo(), channelReference, p.getAmountMinor(),
                 p.getCurrencyCode(), p.getStatus().name(), p.getMerchantId());

@@ -4,7 +4,7 @@ import com.payment.common.core.error.BizException;
 import com.payment.common.core.error.ErrorCodes;
 import com.payment.common.core.observability.BusinessMetrics;
 import com.payment.common.core.observability.StructuredAuditLogger;
-import com.payment.channel.application.ChannelResult;
+import com.payment.common.dto.channel.ChannelPayStatus;
 import com.payment.payment.domain.Payment;
 import com.payment.payment.domain.PaymentRepository;
 import com.payment.payment.domain.PaymentStatus;
@@ -52,15 +52,16 @@ public class PaymentUnknownResolutionService {
      *
      * @return 收敛后的支付单；非 UNKNOWN（终态或已被收敛）时原样返回，不重复发布事件
      */
-    public Payment resolve(String paymentNo, ChannelResult authoritativeResult) {
+    public Payment resolve(String paymentNo, ChannelPayStatus status,
+                           String channelReference, String reason) {
         Payment payment = paymentRepository.findByPaymentNo(paymentNo)
                 .orElseThrow(() -> BizException.of(ErrorCodes.NOT_FOUND, "payment not found: " + paymentNo));
         if (payment.getStatus() != PaymentStatus.UNKNOWN) {
             return payment; // 幂等重复：不重复收敛、不重复发布事件
         }
-        boolean changed = processor.applyAndNotify(paymentNo, authoritativeResult);
+        boolean changed = processor.applyAndNotify(paymentNo, status, channelReference, reason);
         if (changed) {
-            recordTransition(payment, PaymentStatus.UNKNOWN, authoritativeResult);
+            recordTransition(payment, PaymentStatus.UNKNOWN, status);
             // UNKNOWN 真实收敛时长：进入 UNKNOWN 时由状态机记录 enteredUnknownAt（spec US5 / ADR-0015）。
             Instant enteredAt = payment.getEnteredUnknownAt();
             Duration duration = enteredAt == null ? Duration.ZERO : Duration.between(enteredAt, Instant.now());
@@ -100,17 +101,13 @@ public class PaymentUnknownResolutionService {
     }
 
     /** 支付真正收敛后记录业务指标与资金审计（fire-and-forget，不改变控制流）。 */
-    private void recordTransition(Payment payment, PaymentStatus fromStatus, ChannelResult result) {
-        String action = switch (result.status()) {
+    private void recordTransition(Payment payment, PaymentStatus fromStatus, ChannelPayStatus status) {
+        String action = switch (status) {
             case SUCCESS -> "payment.succeeded";
             case FAILURE -> "payment.failed";
             case UNKNOWN -> "payment.unknown";
         };
-        PaymentStatus toStatus = switch (result.status()) {
-            case SUCCESS -> PaymentStatus.SUCCEEDED;
-            case FAILURE -> PaymentStatus.FAILED;
-            case UNKNOWN -> PaymentStatus.UNKNOWN;
-        };
+        PaymentStatus toStatus = PaymentResultApplier.terminalStatusOf(status);
         metrics.counter(action, 1.0, "module", MODULE);
         auditLogger.audit(action, payment.getIdempotencyKey(), payment.getAmountMinor(),
                 payment.getCurrencyCode(), fromStatus.name(), toStatus.name(), "payment",

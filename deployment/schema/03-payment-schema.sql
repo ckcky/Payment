@@ -16,7 +16,9 @@ CREATE TABLE IF NOT EXISTS payments (
     currency_code VARCHAR(8) NOT NULL,
     attempt_seq INT NOT NULL DEFAULT 1,
     status VARCHAR(32) NOT NULL,
-    current_attempt_id BIGINT,
+    -- spec 041 / T16+T20：当前渠道单的**业务单号**（CH+雪花），取代原 current_attempt_id 数值主键。
+    -- 跨域标识一律业务单号（ADR-0063）——把 channel_orders.id 递给别的域或接口即违规。
+    channel_no VARCHAR(32) NULL,
     failure_reason VARCHAR(255),
     query_attempts INT NOT NULL DEFAULT 0,
     entered_unknown_at DATETIME NULL,

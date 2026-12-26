@@ -2,6 +2,9 @@ package com.payment.channel.application;
 
 import com.payment.channel.application.port.ChannelGateway;
 
+import com.payment.common.dto.channel.ChannelPayCommand;
+import com.payment.common.dto.channel.ChannelPayReceipt;
+import com.payment.common.dto.channel.ChannelPayStatus;
 import com.payment.common.dto.channel.PayCredential;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -45,8 +48,8 @@ class DefaultChannelGatewayDispatchTest {
         }
     };
 
-    private static ChargeRequest request() {
-        return new ChargeRequest("PM-dispatch-1", 9900L, "CNY", CODE);
+    private static ChannelPayCommand command() {
+        return ChannelPayCommand.of("PM-dispatch-1", 9900L, "CNY", CODE);
     }
 
     @Test
@@ -55,11 +58,11 @@ class DefaultChannelGatewayDispatchTest {
         ChannelGateway gateway = new DefaultChannelGateway(new SingleChannelRegistry(NEVER_CALLED), null,
                 req -> Optional.of(PayCredential.redirectUrl("http://localhost:8091/cashier?paymentNo=PM-dispatch-1", null)));
 
-        ChannelResult result = gateway.pay(CODE, request());
+        ChannelPayReceipt receipt = gateway.pay(command());
 
-        assertThat(result.hasCredential()).isTrue();
-        assertThat(result.status()).isEqualTo(ChannelResult.Status.UNKNOWN);
-        assertThat(result.credential().payload()).contains("/cashier?");
+        assertThat(receipt.hasCredential()).isTrue();
+        assertThat(receipt.status()).isEqualTo(ChannelPayStatus.UNKNOWN);
+        assertThat(receipt.credential().payload()).contains("/cashier?");
     }
 
     @Test
@@ -89,7 +92,7 @@ class DefaultChannelGatewayDispatchTest {
         ChannelGateway gateway = new DefaultChannelGateway(new SingleChannelRegistry(ok), null,
                 req -> Optional.empty());
 
-        assertThat(gateway.pay(CODE, request()).status()).isEqualTo(ChannelResult.Status.SUCCESS);
+        assertThat(gateway.pay(command()).status()).isEqualTo(ChannelPayStatus.SUCCESS);
     }
 
     @Test
@@ -118,6 +121,6 @@ class DefaultChannelGatewayDispatchTest {
         };
         ChannelGateway gateway = new DefaultChannelGateway(new SingleChannelRegistry(ok), null);
 
-        assertThat(gateway.pay(CODE, request()).status()).isEqualTo(ChannelResult.Status.SUCCESS);
+        assertThat(gateway.pay(command()).status()).isEqualTo(ChannelPayStatus.SUCCESS);
     }
 }

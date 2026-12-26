@@ -17,6 +17,15 @@
 --   · 存量库：baseline + 增量演进后同样落在 payment_attempts，本脚本改名收敛。
 --   两条路径结果一致（schema-replay.sh 的 A/B 结构快照门禁据此成立）。
 --
+-- 🔴 步骤 ②「新旧并存 ⇒ 清理旧壳」是**幂等自检必需的**（spec 041 / T20 实测补齐）：
+--   03-payment-schema.sql 仍以旧名 payment_attempts 建表（016 / 018 / 030 / 037 四个
+--   历史增量都按旧名 ALTER，改全量名会连锁打破它们的守卫），靠本脚本改名收敛。
+--   于是「同一台服务器连跑两遍全量+增量」时：第 1 遍把旧表改名成 channel_orders，
+--   第 2 遍的全量又按旧名建出一张**空壳** payment_attempts，而 ① 因新表已存在而 no-op
+--   ⇒ 快照里新旧并存，`S_A != S_A'` 幂等自检红（改造前实测即红，属旧 041 遗留）。
+--   清理判据严格限定为「新旧并存 **且** 旧表 0 行」：旧表此时必是刚建出的空壳；
+--   **非空则拒绝删除**（fail-safe，不静默丢数据），只打提示让人工核对。
+--
 -- ⚠️ 索引名**刻意不改**（仍是 uk_attempts_channel_no / idx_attempts_payment_no 等）：
 --   RENAME TABLE 不迁移索引名，而存量库的索引是 016 / 037 用旧表名加上去的。
 --   若这里顺手把索引名改成 uk_channel_orders_*，全新库与存量库的结构快照就会 diff，
@@ -35,4 +44,24 @@ SET @sql = IF (
     WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'payment_attempts') = 1,
   'RENAME TABLE payment_attempts TO channel_orders',
   'SELECT ''channel_orders 已就位（无需重命名）'' AS note');
+PREPARE stmt FROM @sql; EXECUTE stmt; DEALLOCATE PREPARE stmt;
+
+-- ② 清理「新旧并存」的空壳旧表（见文件头 🔴 段：幂等自检必需）
+SET @has_new = (SELECT COUNT(*) FROM information_schema.TABLES
+    WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'channel_orders');
+SET @has_legacy = (SELECT COUNT(*) FROM information_schema.TABLES
+    WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'payment_attempts');
+
+-- 旧表存在时才去数行数（表不存在时直接 SELECT 会报 1146）
+SET @legacy_rows = -1;
+SET @sql = IF(@has_legacy = 1,
+  'SELECT COUNT(*) INTO @legacy_rows FROM payment_attempts',
+  'SELECT 1');
+PREPARE stmt FROM @sql; EXECUTE stmt; DEALLOCATE PREPARE stmt;
+
+SET @sql = IF(@has_legacy = 1 AND @has_new = 1 AND @legacy_rows = 0,
+  'DROP TABLE payment_attempts',
+  IF(@has_legacy = 1 AND @has_new = 1,
+     'SELECT ''⚠️ payment_attempts 非空且 channel_orders 已存在——拒绝自动删除，请人工核对后处置'' AS warning',
+     'SELECT ''无需清理 payment_attempts'' AS note'));
 PREPARE stmt FROM @sql; EXECUTE stmt; DEALLOCATE PREPARE stmt;

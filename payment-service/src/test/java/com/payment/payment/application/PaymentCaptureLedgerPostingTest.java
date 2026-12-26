@@ -2,7 +2,7 @@ package com.payment.payment.application;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
-import com.payment.channel.application.ChannelResult;
+import com.payment.common.dto.channel.ChannelPayStatus;
 import com.payment.payment.domain.Payment;
 import com.payment.payment.domain.PaymentStatus;
 import com.payment.channel.infra.plugins.mock.MockChannelAdapter;
@@ -42,7 +42,7 @@ class PaymentCaptureLedgerPostingTest {
     }
 
     private PaymentResultProcessor ledgerWiredProcessor() {
-        return new PaymentResultProcessor(stack.payments, stack.attempts, stack.order, ledger);
+        return new PaymentResultProcessor(stack.payments, stack.gateway, stack.order, ledger);
     }
 
     @Test
@@ -55,7 +55,7 @@ class PaymentCaptureLedgerPostingTest {
 
         // 权威回调成功 → 恰好一次记账
         boolean changed = ledgerWiredProcessor().applyAndNotify(
-                payment.getPaymentNo(), ChannelResult.success("ref-cb"));
+                payment.getPaymentNo(), ChannelPayStatus.SUCCESS, "ref-cb", null);
         assertThat(changed).isTrue();
         assertThat(ledger.calls).hasSize(1);
 
@@ -75,8 +75,8 @@ class PaymentCaptureLedgerPostingTest {
                 .createPaymentIntent(stack.command("k1"));
         PaymentResultProcessor processor = ledgerWiredProcessor();
 
-        processor.applyAndNotify(payment.getPaymentNo(), ChannelResult.success("ref-cb"));
-        processor.applyAndNotify(payment.getPaymentNo(), ChannelResult.success("ref-cb")); // 重复回调
+        processor.applyAndNotify(payment.getPaymentNo(), ChannelPayStatus.SUCCESS, "ref-cb", null);
+        processor.applyAndNotify(payment.getPaymentNo(), ChannelPayStatus.SUCCESS, "ref-cb", null); // 重复回调
 
         assertThat(ledger.calls).hasSize(1);
     }
@@ -90,7 +90,7 @@ class PaymentCaptureLedgerPostingTest {
         PaymentResultProcessor processor = ledgerWiredProcessor();
 
         boolean changed = processor.applyAndNotify(
-                payment.getPaymentNo(), ChannelResult.businessFailure("ref", "late decline"));
+                payment.getPaymentNo(), ChannelPayStatus.FAILURE, "ref", "late decline");
 
         assertThat(changed).isFalse();
         assertThat(ledger.calls).isEmpty();
@@ -118,8 +118,8 @@ class PaymentCaptureLedgerPostingTest {
         Payment cbPayment = cbStack.appService(new MockChannelAdapter(MockChannelAdapter.Scenario.TIMEOUT))
                 .createPaymentIntent(cbStack.command("k-cb"));
         assertThat(cbPayment.getStatus()).isEqualTo(PaymentStatus.UNKNOWN);
-        new PaymentResultProcessor(cbStack.payments, cbStack.attempts, cbStack.order, ledger)
-                .applyAndNotify(cbPayment.getPaymentNo(), ChannelResult.success("ref-cb"));
+        new PaymentResultProcessor(cbStack.payments, cbStack.gateway, cbStack.order, ledger)
+                .applyAndNotify(cbPayment.getPaymentNo(), ChannelPayStatus.SUCCESS, "ref-cb", null);
 
         assertThat(ledger.calls).hasSize(2);
         LedgerPostingGateway.PaymentCaptureFacts callbackFacts = ledger.calls.get(1);
@@ -160,7 +160,7 @@ class PaymentCaptureLedgerPostingTest {
 
         // 回调到达：已是终态 ⇒ 终态吸收，changed=false，不重复记账
         boolean changed = ledgerWiredProcessor().applyAndNotify(
-                payment.getPaymentNo(), ChannelResult.success("ref-late"));
+                payment.getPaymentNo(), ChannelPayStatus.SUCCESS, "ref-late", null);
 
         assertThat(changed).isFalse();
         assertThat(ledger.calls).hasSize(1);

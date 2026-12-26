@@ -1,13 +1,13 @@
-package com.payment.payment.limit.application;
+package com.payment.payment.application.limit;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
 import com.payment.common.core.observability.NoopBusinessMetrics;
 import com.payment.common.core.observability.StructuredAuditLogger;
-import com.payment.payment.limit.domain.LimitOperationType;
-import com.payment.payment.limit.domain.LimitPeriod;
-import com.payment.payment.limit.domain.UserPaymentLimit;
-import com.payment.payment.limit.infra.LimitProperties;
+import com.payment.payment.domain.LimitOperationType;
+import com.payment.payment.domain.LimitPeriod;
+import com.payment.payment.domain.UserPaymentLimit;
+import com.payment.payment.infra.limit.LimitProperties;
 import com.payment.payment.limit.support.InMemoryLimitRepositories;
 import java.time.Duration;
 import java.time.Instant;
@@ -197,9 +197,9 @@ class LimitSettlementServiceTest {
         }
     }
 
-    private static com.payment.payment.limit.domain.LimitOperation operation(
+    private static com.payment.payment.domain.LimitOperation operation(
             String paymentNo, LimitOperationType type) {
-        return new com.payment.payment.limit.domain.LimitOperation(null, "LO-x", paymentNo, type,
+        return new com.payment.payment.domain.LimitOperation(null, "LO-x", paymentNo, type,
                 USER, CNY, LimitPeriod.DAY, 100L, null, Instant.now());
     }
 

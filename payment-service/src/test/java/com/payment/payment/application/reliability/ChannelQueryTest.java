@@ -6,6 +6,7 @@ import com.payment.payment.application.PaymentResultProcessor;
 import com.payment.payment.application.PaymentUnknownResolutionService;
 import com.payment.channel.application.ChannelResult;
 import com.payment.channel.application.ChargeRequest;
+import com.payment.channel.application.DefaultChannelGateway;
 import com.payment.channel.application.PaymentChannel;
 import com.payment.channel.application.QueryStatusRequest;
 import com.payment.channel.application.RefundRequest;
@@ -67,20 +68,24 @@ class ChannelQueryTest {
 
         Harness() {
             PaymentResultProcessor processor =
-                    new PaymentResultProcessor(payments, attempts, order);
+                    new PaymentResultProcessor(payments,
+                            new DefaultChannelGateway(null, null, null, attempts,
+                                    PaymentTestStack.fastRetryPolicy()), order);
             PaymentUnknownResolutionService resolution = new PaymentUnknownResolutionService(
                     payments, processor, new NoopBusinessMetrics(), new StructuredAuditLogger());
-            queryService = new ChannelQueryService(payments, channel, resolution, config,
-                    new NoopBusinessMetrics());
+            // spec 041 / T18：门面 = 单通道注册表 + 渠道单仓储（recordedPayTarget 从这里回带事实）
+            queryService = new ChannelQueryService(payments, com.payment.payment.support.PaymentTestStack.gatewayOver(channel, attempts),
+                    resolution, config, new NoopBusinessMetrics());
         }
 
         Payment unknownPayment(long paymentId, long attemptId) {
-            Payment payment = Payment.rehydrate(paymentId, "PM-" + paymentId, "txn-" + paymentId, "order-" + paymentId, "user-1",
-                    100, "CNY", "idem-" + paymentId, PaymentStatus.UNKNOWN, attemptId, null, 0, null, 0, 1, "M001");
-            payments.save(payment);
-            attempts.save(ChannelOrder.rehydrate(attemptId, "PM-" + paymentId, "mock", 0,
+            // spec 041 / T16+T20：支付单记渠道单**业务单号**，故先造渠道单、再据此重建支付单。
+            ChannelOrder order = attempts.save(ChannelOrder.rehydrate(attemptId, "PM-" + paymentId, "MOCK", 0,
                     Instant.now().minusSeconds(60), null, null, ChannelOrderStatus.ACCEPTED,
                     null, null, 0, 0L, "CNY"));
+            Payment payment = Payment.rehydrate(paymentId, "PM-" + paymentId, "txn-" + paymentId, "order-" + paymentId, "user-1",
+                    100, "CNY", "idem-" + paymentId, PaymentStatus.UNKNOWN, order.getChannelNo(), null, 0, null, 0, 1, "M001");
+            payments.save(payment);
             return payment;
         }
     }

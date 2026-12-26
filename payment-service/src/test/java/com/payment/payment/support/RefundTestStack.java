@@ -1,5 +1,8 @@
 package com.payment.payment.support;
 
+import com.payment.channel.application.ChannelRegistry;
+import com.payment.channel.application.DefaultChannelGateway;
+import com.payment.channel.application.port.ChannelGateway;
 import com.payment.common.core.observability.NoopBusinessMetrics;
 import com.payment.common.core.observability.StructuredAuditLogger;
 import com.payment.common.dto.rpc.PaymentAmountQueryRequest;
@@ -10,8 +13,7 @@ import com.payment.common.dto.rpc.RefundResultNotification;
 import com.payment.payment.application.OrderGateway;
 import com.payment.payment.domain.Payment;
 import com.payment.payment.application.refund.LedgerPostingGateway;
-import com.payment.channel.application.ChannelResult;
-import com.payment.payment.application.refund.RefundAttemptSettlementGateway;
+import com.payment.common.dto.channel.ChannelRefundStatus;
 import com.payment.payment.application.refund.PaymentRefundGateway;
 import com.payment.payment.application.refund.RefundApplicationService;
 import com.payment.payment.application.refund.RefundResultProcessor;
@@ -27,6 +29,10 @@ import java.util.List;
  * <p>spec 019 变更：原 fulfillment/entitlement 直调扇出与后处理编排器（RefundPostProcessOrchestrator）
  * 已删除——业务下游扇出移交 order 侧收口（ADR-0067），本栈以 {@link RecordingOrderGateway}
  * 验证「退款终态 → 通知 order（TXRF+PMRF 双号）」。</p>
+ *
+ * <p><b>spec 041 / T18</b>：原 {@code RecordingAttemptSettlementGateway}（payment 侧自造的
+ * 退款尝试收敛端口）已删除——收敛经渠道网关门面 {@link ChannelGateway#convergeRefundChannel}
+ * 完成，故本栈改用记录式门面 {@link RecordingChannelGateway}，断言语义不变。</p>
  */
 public final class RefundTestStack {
 
@@ -34,12 +40,12 @@ public final class RefundTestStack {
     public final RecordingPaymentRefundGateway payment = new RecordingPaymentRefundGateway();
     public final RecordingLedgerGateway ledger = new RecordingLedgerGateway();
     public final RecordingOrderGateway order = new RecordingOrderGateway();
-    public final RecordingAttemptSettlementGateway attemptSettlement = new RecordingAttemptSettlementGateway();
+    public final RecordingChannelGateway channelGateway = new RecordingChannelGateway();
 
     public RefundResultProcessor resultProcessor() {
-        return new RefundResultProcessor(refunds, order, ledger, attemptSettlement, payment,
+        return new RefundResultProcessor(refunds, order, ledger, channelGateway, payment,
                 new NoopBusinessMetrics(), new StructuredAuditLogger(),
-                com.payment.payment.mq.MqTestSupport.off());
+                com.payment.payment.application.mq.MqTestSupport.off());
     }
 
     public RefundApplicationService appService() {
@@ -102,22 +108,33 @@ public final class RefundTestStack {
         }
     }
 
-    /** 记录式退款尝试收敛 fake：验证「权威终态 → REFUND 尝试行收敛」被触发（fix）。 */
-    public static final class RecordingAttemptSettlementGateway implements RefundAttemptSettlementGateway {
+    /**
+     * 记录式渠道网关门面 fake：验证「权威终态 → 退款渠道单收敛」被触发（fix）。
+     *
+     * <p>继承 {@link DefaultChannelGateway} 只为省掉十几个无关方法的空实现——本栈只关心
+     * {@link ChannelGateway#convergeRefundChannel} 这一个动作，其余方法（无注册表形态）
+     * 一旦被调用即抛异常，属于测试自身缺陷，正是我们想要的失败方式。</p>
+     */
+    public static final class RecordingChannelGateway extends DefaultChannelGateway {
 
-        public record Call(String paymentNo, String channelReference, ChannelResult.Status status) {}
+        public record Call(String paymentNo, String channelReference, ChannelRefundStatus status) {}
         public final List<Call> calls = new ArrayList<>();
 
+        RecordingChannelGateway() {
+            super((ChannelRegistry) null, null);
+        }
+
         @Override
-        public void convergeToTerminal(String paymentNo, String channelReference, ChannelResult outcome) {
-            calls.add(new Call(paymentNo, channelReference, outcome.status()));
+        public void convergeRefundChannel(String paymentNo, String channelReference,
+                                          ChannelRefundStatus status, String reason) {
+            calls.add(new Call(paymentNo, channelReference, status));
         }
     }
 
     /** 便捷：构造一笔成功支付事实（供 RefundFactsService 等测试使用）。 */
     public static Payment payment(String paymentNo) {
         Payment payment = new Payment("TXN-" + paymentNo, "order-1", "user-1", 1000L, "CNY", "idem-" + paymentNo);
-        payment.start(1L);
+        payment.start("CH-REF-1");
         payment.succeed();
         return payment;
     }

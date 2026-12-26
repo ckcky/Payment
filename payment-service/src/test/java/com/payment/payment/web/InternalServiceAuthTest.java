@@ -15,6 +15,7 @@ import org.springframework.test.context.TestPropertySource;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.request.MockHttpServletRequestBuilder;
 
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
@@ -58,28 +59,29 @@ class InternalServiceAuthTest {
 
     @Test
     void validServiceTokenPasses() throws Exception {
-        Payment payment = newPayment();
+        newPayment();
 
-        mockMvc.perform(queryAmount(payment.getPaymentNo()).header("X-Service-Token", TOKEN))
+        mockMvc.perform(unknownQueue().header("X-Service-Token", TOKEN))
                 .andExpect(status().isOk())
-                .andExpect(jsonPath("$.paymentNo").value(payment.getPaymentNo()))
-                .andExpect(jsonPath("$.status").value("SUCCEEDED"));
+                // 端点确实执行了（不是被拦掉后返回空体）：读到了队列聚合字段
+                .andExpect(jsonPath("$.total").isNumber())
+                .andExpect(jsonPath("$.buckets").exists());
     }
 
     /** 占位期：缺失令牌仍放行。实现鉴权后本用例须反转为 403。 */
     @Test
     void missingServiceTokenIsAllowedWhileAuthIsStubbed() throws Exception {
-        Payment payment = newPayment();
+        newPayment();
 
-        mockMvc.perform(queryAmount(payment.getPaymentNo())).andExpect(status().isOk());
+        mockMvc.perform(unknownQueue()).andExpect(status().isOk());
     }
 
     /** 占位期：错误令牌仍放行。实现鉴权后本用例须反转为 403。 */
     @Test
     void invalidServiceTokenIsAllowedWhileAuthIsStubbed() throws Exception {
-        Payment payment = newPayment();
+        newPayment();
 
-        mockMvc.perform(queryAmount(payment.getPaymentNo()).header("X-Service-Token", "wrong-token"))
+        mockMvc.perform(unknownQueue().header("X-Service-Token", "wrong-token"))
                 .andExpect(status().isOk());
     }
 
@@ -138,7 +140,7 @@ class InternalServiceAuthTest {
                     new CreatePaymentCommand("txn-" + UUID.randomUUID(), "order-1", "user-1", 100L, "CNY",
                             "idem-" + UUID.randomUUID(), "mock", "M001"));
 
-            mockMvc.perform(queryAmount(payment.getPaymentNo()).header("X-Service-Token", TOKEN))
+            mockMvc.perform(unknownQueue().header("X-Service-Token", TOKEN))
                     .andExpect(status().isOk());
         }
     }
@@ -174,7 +176,7 @@ class InternalServiceAuthTest {
                     new CreatePaymentCommand("txn-" + UUID.randomUUID(), "order-1", "user-1", 100L, "CNY",
                             "idem-" + UUID.randomUUID(), "mock", "M001"));
 
-            mockMvc.perform(queryAmount(payment.getPaymentNo()).header("X-Service-Token", PLATFORM_TOKEN))
+            mockMvc.perform(unknownQueue().header("X-Service-Token", PLATFORM_TOKEN))
                     .andExpect(status().isOk());
         }
 
@@ -185,7 +187,7 @@ class InternalServiceAuthTest {
                     new CreatePaymentCommand("txn-" + UUID.randomUUID(), "order-1", "user-1", 100L, "CNY",
                             "idem-" + UUID.randomUUID(), "mock", "M001"));
 
-            mockMvc.perform(queryAmount(payment.getPaymentNo()).header("X-Service-Token", "some-other-token"))
+            mockMvc.perform(unknownQueue().header("X-Service-Token", "some-other-token"))
                     .andExpect(status().isOk());
         }
     }
@@ -208,14 +210,26 @@ class InternalServiceAuthTest {
             Payment payment = applicationService.createPaymentIntent(
                     new CreatePaymentCommand("txn-" + UUID.randomUUID(), "order-1", "user-1", 100L, "CNY",
                             "idem-" + UUID.randomUUID(), "mock", "M001"));
-            mockMvc.perform(queryAmount(payment.getPaymentNo())).andExpect(status().isOk());
+            mockMvc.perform(unknownQueue()).andExpect(status().isOk());
         }
     }
 
-    private static MockHttpServletRequestBuilder queryAmount(String paymentNo) {
-        return post("/internal/payments/query-amount")
-                .contentType(MediaType.APPLICATION_JSON)
-                .content("{\"paymentNo\":\"" + paymentNo + "\"}");
+    /**
+     * 鉴权探针端点：{@code GET /internal/payments/unknown}（spec 041 / T19 替换）。
+     *
+     * <p><b>为什么换</b>：原探针是 {@code POST /internal/payments/query-amount}，
+     * spec 040 FR-015 / 041 B1 定案<b>删除</b>该端点（全仓零生产调用方）。
+     * 040 当时建议的替代 {@code GET /internal/payments/refunds/{refundNo}} 也已在
+     * spec 041 / T19 随 ADR-0084 决策 3 迁出 {@code /internal/**}
+     * （现为 {@code GET /api/refunds/{refundNo}}）——探针<b>必须落在 {@code /internal/**} 之下</b>，
+     * 否则测不到「内部鉴权挂点仍被注册」这条结构保证。</p>
+     *
+     * <p>故选 {@code GET /internal/payments/unknown}：仍在册、只读、无需前置数据、
+     * 且响应带可断言的结构（聚合字段），能证明「端点确实执行了」而非「被拦掉后返回空体」。
+     * 本探针的<b>职责不变</b>：验证 {@code /internal/**} 的鉴权挂点存在且占位期放行。</p>
+     */
+    private static MockHttpServletRequestBuilder unknownQueue() {
+        return get("/internal/payments/unknown");
     }
 
     private Payment newPayment() {

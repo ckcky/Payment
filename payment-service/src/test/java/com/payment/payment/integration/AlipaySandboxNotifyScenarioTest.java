@@ -58,8 +58,9 @@ import static org.assertj.core.api.Assertions.assertThat;
  *
  * <h3>T6 迁移说明（断言口径的<b>唯一</b>变化）</h3>
  * <p>③ 原先打的是支付宝专属端点 {@code POST /internal/channels/alipay/notify}
- * （{@code AlipayNotifyController}，FR-015 已删除），现打<b>通用端点</b>
- * {@code POST /internal/channels/ALIPAY/callback}。本类因此驱动
+ * （{@code AlipayNotifyController}，FR-015 已删除），T6 起改打<b>通用端点</b>
+ * （当时路径为 {@code /internal/channels/ALIPAY/callback}，spec 041 / T12 再改名为
+ * <b>{@code POST /callbacks/channels/ALIPAY}</b>）。本类因此驱动
  * {@link ChannelCallbackHandler}（通用端点背后的四步模板）而非那个 Controller。</p>
  *
  * <p>由此带来的断言口径变化只有一处：应答断言从 {@code ResponseEntity} 的
@@ -73,7 +74,7 @@ class AlipaySandboxNotifyScenarioTest {
     private static final String PAYMENT_NO = "PM-SCENARIO-1";
 
     /** 回调地址：T6 起统一为通用端点（路径段即渠道码，INV-6 精确寻址）。 */
-    private static final String NOTIFY_URL = "http://localhost:8084/internal/channels/ALIPAY/callback";
+    private static final String NOTIFY_URL = "http://localhost:8084/callbacks/channels/ALIPAY";
 
     private static final String APP_ID = "sandbox-app-1";
 
@@ -136,12 +137,14 @@ class AlipaySandboxNotifyScenarioTest {
         attempts = stack.attempts;
 
         // ① 建单：payment=PROCESSING，attempt 已 stamp SANDBOX
-        payments.save(Payment.rehydrate(1L, PAYMENT_NO, "TX-1", "ORDER-1", "user-1",
-                10_00L, "CNY", "idem-1", PaymentStatus.PROCESSING, 10L, null, 0, null, 0, 1, "M001"));
-        attempts.save(ChannelOrder.rehydrate(10L, PAYMENT_NO, "ALIPAY", 0,
+        // spec 041 / T16+T20：支付单记的是渠道单**业务单号**（先造渠道单、再据此重建支付单）。
+        ChannelOrder order = attempts.save(ChannelOrder.rehydrate(10L, PAYMENT_NO, "ALIPAY", 0,
                 Instant.now().minusSeconds(60), null, null, ChannelOrderStatus.ACCEPTED,
                 null, null, 1, "PAYMENT", 10_00L, "CNY",
                 Map.of(ChannelOrder.CHANNEL_MODE_KEY, "SANDBOX")));
+        payments.save(Payment.rehydrate(1L, PAYMENT_NO, "TX-1", "ORDER-1", "user-1",
+                10_00L, "CNY", "idem-1", PaymentStatus.PROCESSING, order.getChannelNo(),
+                null, 0, null, 0, 1, "M001"));
 
         gateway = new ScriptedGateway();
         adapter = new AlipayChannelAdapter(
@@ -150,7 +153,8 @@ class AlipaySandboxNotifyScenarioTest {
         // 通用端点背后的真实链路：注册表（精确寻址 INV-6）→ 四步模板 → Payment 入向端口
         ChannelRegistry registry = new StubChannelRegistry().register(AlipayChannelAdapter.CODE, adapter);
         PaymentResultPort port = new DefaultPaymentResultPort(stack.callback, null,
-                payments, attempts, new NoopBusinessMetrics(), new StructuredAuditLogger());
+                payments, PaymentTestStack.gatewayOver(attempts),
+                new NoopBusinessMetrics(), new StructuredAuditLogger());
         handler = new ChannelCallbackHandler(registry, port, new NoopBusinessMetrics());
     }
 

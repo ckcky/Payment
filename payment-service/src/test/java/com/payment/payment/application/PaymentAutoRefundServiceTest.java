@@ -10,9 +10,9 @@ import com.payment.common.core.error.ErrorCodes;
 import com.payment.common.core.observability.BusinessMetrics;
 import com.payment.common.core.observability.NoopBusinessMetrics;
 import com.payment.common.core.observability.StructuredAuditLogger;
+import com.payment.channel.application.port.ChannelGateway;
 import com.payment.common.dto.rpc.RefundCommandRequest;
 import com.payment.common.dto.rpc.RefundCommandResponse;
-import com.payment.channel.application.ChannelResult;
 import com.payment.payment.domain.Payment;
 import com.payment.channel.domain.ChannelOrder;
 import com.payment.channel.domain.ChannelOrderStatus;
@@ -25,8 +25,8 @@ import com.payment.payment.application.refund.RefundResultProcessor;
 import com.payment.payment.domain.Refund;
 import com.payment.payment.domain.RefundStatus;
 import com.payment.payment.infra.client.LocalPaymentRefundGateway;
-import com.payment.payment.infra.client.LocalRefundAttemptSettlementGateway;
 import com.payment.payment.infra.InMemoryRefundRepository;
+import com.payment.payment.support.PaymentTestStack;
 import com.payment.payment.support.RefundTestStack;
 import org.junit.jupiter.api.Test;
 
@@ -47,7 +47,7 @@ class PaymentAutoRefundServiceTest {
     private Payment succeededPayment() {
         Payment payment = new Payment("TXN-AR", "order-ar", "user-ar", 100, "CNY", "idem-ar");
         payments.save(payment);
-        payment.start(10L);
+        payment.start("CH-AR-1");
         payment.succeed();
         payments.save(payment);
         assertThat(payment.getStatus()).isEqualTo(PaymentStatus.SUCCEEDED);
@@ -59,14 +59,16 @@ class PaymentAutoRefundServiceTest {
     }
 
     private PaymentAutoRefundService service(MockChannelAdapter channel) {
-        PaymentRefundService paymentRefundService = new PaymentRefundService(payments, paymentAttempts,
-                channel, metrics, new StructuredAuditLogger());
+        // spec 041 / T18：退款渠道解析 + 退款渠道单收敛统一经渠道网关门面
+        // （改造前是「渠道 + 渠道单仓储」两个直连参数）
+        ChannelGateway channelGateway = PaymentTestStack.gatewayOver(channel, paymentAttempts);
+        PaymentRefundService paymentRefundService = new PaymentRefundService(
+                payments, channelGateway, metrics, new StructuredAuditLogger());
         RefundResultProcessor processor = new RefundResultProcessor(
                 refunds, refundFakes.order, refundFakes.ledger,
-                new LocalRefundAttemptSettlementGateway(new RefundAttemptSettlementService(paymentAttempts)),
-                refundFakes.payment,
+                channelGateway, refundFakes.payment,
                 new NoopBusinessMetrics(), new StructuredAuditLogger(),
-                com.payment.payment.mq.MqTestSupport.off());
+                com.payment.payment.application.mq.MqTestSupport.off());
         RefundApplicationService refundApplicationService = new RefundApplicationService(
                 refunds, new LocalPaymentRefundGateway(paymentRefundService), processor,
                 new NoopBusinessMetrics(), new StructuredAuditLogger());
@@ -153,14 +155,15 @@ class PaymentAutoRefundServiceTest {
         Payment payment = succeededPayment();
         MockChannelAdapter channel = new MockChannelAdapter(
                 MockChannelAdapter.Scenario.SUCCESS, 1500L, true, 10L);
-        PaymentRefundService paymentRefundService = new PaymentRefundService(payments, paymentAttempts,
-                channel, metrics, new StructuredAuditLogger());
+        // spec 041 / T18：渠道网关门面同时承担「退款渠道解析」与「退款渠道单收敛」
+        ChannelGateway channelGateway = PaymentTestStack.gatewayOver(channel, paymentAttempts);
+        PaymentRefundService paymentRefundService = new PaymentRefundService(
+                payments, channelGateway, metrics, new StructuredAuditLogger());
         RefundResultProcessor processor = new RefundResultProcessor(
                 refunds, refundFakes.order, refundFakes.ledger,
-                new LocalRefundAttemptSettlementGateway(new RefundAttemptSettlementService(paymentAttempts)),
-                refundFakes.payment,
+                channelGateway, refundFakes.payment,
                 new NoopBusinessMetrics(), new StructuredAuditLogger(),
-                com.payment.payment.mq.MqTestSupport.off());
+                com.payment.payment.application.mq.MqTestSupport.off());
         PaymentAutoRefundService service = new PaymentAutoRefundService(payments,
                 new RefundApplicationService(refunds, new LocalPaymentRefundGateway(paymentRefundService),
                         processor, new NoopBusinessMetrics(), new StructuredAuditLogger()),
@@ -179,9 +182,8 @@ class PaymentAutoRefundServiceTest {
             @Override
             public void onChannelRefundResult(
                     com.payment.common.dto.channel.ChannelRefundNotified notified) {
-                refundCallback.handleChannelCallback(notified.refundNo(),
-                        com.payment.channel.application.ChannelResult.fromNotified(
-                                notified.status(), notified.channelTransactionId(), notified.reason()));
+                refundCallback.handleChannelCallback(notified.refundNo(), notified.status(),
+                        notified.channelTransactionId(), notified.reason());
             }
         });
 

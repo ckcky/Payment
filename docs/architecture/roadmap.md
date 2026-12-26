@@ -9,7 +9,7 @@
 ## Current Status
 
 - **当前阶段**：主链 MVP 已交付——`001-core-business-model` 已通过验收；端到端 merchant→catalog→order→payment→fulfillment→entitlement 可跑通；`004-ledger` / `005-refund` / `006-reconciliation` / `007-settlement` 均已落地并接入指标与记账（详见 `docs/architecture/systems/`）；**Feature 015（多支付单模型 + 退款并入 + 雪花单号）已落地**，服务数 10→9。
-- **已实现 Feature**：`001-core-business-model`（验收通过）、`003-payment-reliability`（验收通过）、`004-ledger`（前置实现，ADR-0008~0011 Accepted）、`005-refund`（ADR-0016 ⛔ Rejected 已回退、ADR-0017~0018 Accepted）、`006-reconciliation`（ADR-0019~0021 Accepted）、`007-settlement`（ADR-0022~0023，按最简单实现落地）、`009-risk-security`（按 2026-08-30 裁决降级）、`010-distributed-evolution`（ADR-0029~0033 Accepted / 0031 不使用 MQ）、**`011-demo-showcase`（ADR-0048~0051 Accepted：新增 `mock-channel-web` 演示组件 + payUrl 跳转链路 + 对账演示账单 + demo 脚本；验签回落 ADR-0025 空实现，ADR-0052 ⛔ Not Implemented）**、**`012-entry-idempotency`（下单入口幂等：客户端生成 `Idempotency-Key` + 仅 Redis 防重、不建幂等表，ADR-0039/0040，2026-09-02 补写收口）**、**`013-inventory-reservation`（三段式库存，ADR-0041~0043 Accepted；spec 收口补写，代码先行见 ADR-0053）**、**`014-seckill-and-cache`（Redis 缓存/秒杀预扣/限流，ADR-0044~0046 Accepted；Redis 引入偏离 roadmap §7 论证闸门，见 ADR-0053）**、**`016-order-payment-orchestration`（支付编排职责归位：order 升业务编排者 / payment 退能力提供方，ADR-0054 Accepted；order 内分 order 层与 transaction 层，退款渠道流水号落 `payment_attempts`，消除 N4）**。（本条最后一句原为「`mvn test` 全量通过」，2026-09-16 已按实况移入下方 `018`~`026` 汇总。）
+- **已实现 Feature**：`001-core-business-model`（验收通过）、`003-payment-reliability`（验收通过）、`004-ledger`（前置实现，ADR-0008~0011 Accepted）、`005-refund`（ADR-0016 ⛔ Rejected 已回退、ADR-0017~0018 Accepted）、`006-reconciliation`（ADR-0019~0021 Accepted）、`007-settlement`（ADR-0022~0023，按最简单实现落地）、`009-risk-security`（按 2026-08-30 裁决降级）、`010-distributed-evolution`（ADR-0029~0033 Accepted / 0031 不使用 MQ）、**`011-demo-showcase`（ADR-0048~0051 Accepted：新增 `mock-channel-web` 演示组件 + payUrl 跳转链路 + 对账演示账单 + demo 脚本；验签回落 ADR-0025 空实现，ADR-0052 ⛔ Not Implemented）**、**`012-entry-idempotency`（下单入口幂等：客户端生成 `Idempotency-Key` + 仅 Redis 防重、不建幂等表，ADR-0039/0040，2026-09-02 补写收口）**、**`013-inventory-reservation`（三段式库存，ADR-0041~0043 Accepted；spec 收口补写，代码先行见 ADR-0053）**、**`014-seckill-and-cache`（Redis 缓存/秒杀预扣/限流，ADR-0044~0046 Accepted；Redis 引入偏离 roadmap §7 论证闸门，见 ADR-0053）**、**`016-order-payment-orchestration`（支付编排职责归位：order 升业务编排者 / payment 退能力提供方，ADR-0054 Accepted；order 内分 order 层与 transaction 层，退款渠道流水号落 `channel_orders`，消除 N4）**。（本条最后一句原为「`mvn test` 全量通过」，2026-09-16 已按实况移入下方 `018`~`026` 汇总。）
 - **`017-accounting-audit` 已实现**（2026-09-07 合并 `63f73d1`，ADR-0065）：reconciliation `audit` 包四核对 + 挂账/调账/recheck/关批 + settlement 建批审计门禁 + SUSPENSE(5) 科目 + AB/AD 单号；`mvn verify` 450 测试全绿，live 冒烟（触发→差异→挂账→SUSPENSE 勾稽→recheck）通过；demo 控制台 `audit.html`（8091）+ `scenario-audit.sh`。
 - **`018`~`026` 已实现（2026-09-08 ~ 2026-09-15 陆续合并，本行 2026-09-16 补记）**：
 
@@ -50,7 +50,7 @@
   live 修复于 `fix/028-live-demo-gaps`（合并点 `a8e0d0e`）。
   53 + 14 个文件；`mvn -o clean verify -fae` **全 16 个 reactor 模块 BUILD SUCCESS**，
   13 个测试模块 **595 用例全绿**；架构测试 6/6 → **8/8**（新增 INV-4 `application.channel..`
-  不得依赖 `infra.channel..`、INV-5 `application..` 不得调用 `PaymentAttemptRepository.save` 两条门禁）。
+  不得依赖 `infra.channel..`、INV-5 `application..` 不得调用 `ChannelOrderRepository.save` 两条门禁）。
   交付：`application/channel/` 四端口、`infra/channel/` 实现族（基类 + 3 渠道 + 注册表 + 路由器
   + 单通道垫片）、`payment_routing_total` 指标、`GET /internal/channels` 与 `/route-preview`
   只读端点、`routing.html` 演示页 + `scenario-routing.sh`（S1~S6）。
@@ -93,10 +93,10 @@
   - 裁决总表见 `docs/adr/README.md` 与各 ADR 文档头部；裁剪落地形态见 `docs/architecture/technical-solution.md` §2.4。
 - **当前阻塞**：无 ADR 阻塞。已知遗留风险：① N1（对账事实无商户维度，可能跨商户串账）已在 ADR-0023 记录，待单独立项；② 鉴权/验签空实现带来的部署风险（payment-service 不得暴露公网、`/internal/**` 依赖网络层隔离），见 §2.4 与 `009-risk-security/spec.md` §6；③ **014 Redis 引入未经 roadmap §7 论证闸门**（ADR-0044 偏离，013/014 代码与 spec 已收口，见 ADR-0053）：k6 压测基线 + 引入论证证据待补；全栈压测（`performance/catalog-seckill-k6.js`）本环境未实跑（Docker/MySQL 不可用）。
 - **安全能力最终形态（2026-08-31）**：鉴权与验签**只保留接入点、校验为空实现**（`InternalServiceAuthInterceptor#verifyServiceToken` / `ChannelCallbackSignatureFilter#verifySignature` 恒放行）；脱敏、风控、出站令牌**代码已删除**。`009-risk-security` T013（出站令牌闭环）**整条已回退**，不再存在「开启顺序」，`docs/operations/runbook.md` §4 同步修订。
-- **`041-payment-service-governance` 为 Approved（2026-09-26 负责人裁决批准立项，H-041-1~3 已裁决；**ADR-0084 为 Proposed，待 Accept，Accept 前不得动代码**）**：对整个 payment-service 实施 Payment/Channel 双域四层重构（`channelgateway`→`channel` 正名、`posting` 并入 `payment`、四个旁路包收进四层），统一以 `ChannelGateway`（Payment → Channel）与 `PaymentResultPort`（Channel → Payment）隔离交互；API 允许仓内一次性替换（禁止新旧混跑、不保留兼容层），开发/测试环境允许清库重建 Schema（`APP_ENV` fail-closed）。
-  - **已完成**：T01（ADR-0084 草案 + ADR 索引/traceability/ADR-0072 双向 Supersede 登记）、T02（四件套 + specs 索引 + 实测回归基线 **1112 tests / 0F / 0E**）、T03（迁移映射清单，含 12 个 Controller、4 组路径变更、9 个 spec 未给出目标的端点缺口）。
-  - **Supersedes ADR-0072 §6「分层 ≠ 拆事务」**（旧 041 `57e12c3` 已按两域不共享事务落地，属 Code ≠ ADR 的收口）；**须同步 ADR-0083 排除路径补 `/callbacks/**`**（新回调端点 `/callbacks/channels/{channelCode}` 脱离原 `/internal/channels/**` 排除范围，不补即重开渠道报文进日志的漏洞）。
-  - 详见 `docs/specs/stage-05-channel-and-finance-deepening/041-payment-service-governance/`。
+- **`041-payment-service-governance` 已 Implemented（2026-09-26 立项并 Accept ADR-0084，H-041-1~7 全部批准；2026-12-26 T28 收口验收全绿）**：对整个 payment-service 实施 Payment/Channel 双域四层治理（`channelgateway`→`channel` 正名、`posting` 并入 `payment`、四个旁路包收进四层），统一以 `ChannelGateway`（Payment → Channel）与 `PaymentResultPort`（Channel → Payment）隔离交互；API 仓内一次性替换（禁止新旧混跑、不保留兼容层），开发/测试环境允许清库重建 Schema（`APP_ENV` fail-closed）。
+  - **交付实测**：`clean verify -fae` **17/17 SUCCESS，1212 tests / 0F / 0E / 0 skipped**（开工基线 1112）；ArchUnit **39/39**（含 11 条阳性对照）；`schema-lint.sh` + `schema-replay.sh` 双路径一致（678 行结构事实）；`demo/run-all.sh` 七场景全 PASS；`docs-lint.py` 16/16 PASS；T01~T28 全勾选，SC-001~015 已回填。
+  - **Supersedes ADR-0072 §6「分层 ≠ 拆事务」**（两域不共享事务）；ADR-0083 的 `/callbacks/**` 排除路径已同步到 `AccessLogProperties` 默认值（ADR 正文按历史决策留痕不回改）。
+  - 详见 `docs/specs/stage-05-channel-and-finance-deepening/041-payment-service-governance/`。**至此 stage-05 全部 Feature 收口达到交付标准。**
 
 ## Next Feature
 
@@ -219,7 +219,7 @@ Phase 0 完成；服务 RPC 和独立 Schema 约定有效。
 
 ### 目标
 
-实现 Payment、PaymentAttempt、Payment Channel Adapter 和 Mock Channel，完成支付意图、渠道调用、回调和 Payment 状态机。
+实现 Payment、ChannelOrder、Payment Channel Adapter 和 Mock Channel，完成支付意图、渠道调用、回调和 Payment 状态机。
 
 ### 为什么现在做
 
@@ -232,7 +232,7 @@ Phase 1 完成；Payment 状态机和幂等规则已确认。
 ### 包含的 Feature
 
 - Payment 与 Transaction 的 MVP 1:1。
-- Payment 与 PaymentAttempt 的 1:N。
+- Payment 与 ChannelOrder 的 1:N。
 - Channel Adapter + Mock Channel。
 - 成功、失败和 UNKNOWN 支付结果。
 - 同步 RPC 回调/查询边界。

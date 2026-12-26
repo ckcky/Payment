@@ -1,6 +1,6 @@
 package com.payment.payment.application.port;
 
-import com.payment.channel.application.ChannelResult;
+import com.payment.channel.application.port.ChannelGateway;
 import com.payment.common.core.error.BizException;
 import com.payment.common.core.error.ErrorCodes;
 import com.payment.common.core.observability.BusinessMetrics;
@@ -10,8 +10,6 @@ import com.payment.common.dto.channel.ChannelRefundNotified;
 import com.payment.payment.application.PaymentCallbackService;
 import com.payment.payment.application.refund.RefundRpcCallbackService;
 import com.payment.payment.domain.Payment;
-import com.payment.channel.domain.ChannelOrder;
-import com.payment.channel.domain.ChannelOrderRepository;
 import com.payment.payment.domain.PaymentRepository;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -54,20 +52,29 @@ public class DefaultPaymentResultPort implements PaymentResultPort {
     private final PaymentCallbackService payCallbackService;
     private final RefundRpcCallbackService refundCallbackService;
     private final PaymentRepository paymentRepository;
-    private final ChannelOrderRepository attemptRepository;
+    /** 渠道网关门面（spec 041 / T18）：回调串号校验需要「本单已记录的渠道引用」，只此一处入口。 */
+    private final ChannelGateway channelGateway;
     private final BusinessMetrics metrics;
     private final StructuredAuditLogger auditLogger;
 
     public DefaultPaymentResultPort(PaymentCallbackService payCallbackService,
                                     RefundRpcCallbackService refundCallbackService,
                                     PaymentRepository paymentRepository,
-                                    ChannelOrderRepository attemptRepository,
+                                    // @Lazy：闭合 defaultPaymentResultPort → defaultChannelGateway →
+                                    // springChannelRegistry → alipayChannelAdapter →（setPaymentResultPort）
+                                    // → defaultPaymentResultPort 的装配环。环上每条边都是设计要求的
+                                    // （Payment→Channel 是正向边界 FR-007；Channel→PaymentResultPort 是
+                                    // 唯一允许的反向入向端口 FR-012 / INV-2），不能靠删边消除，只能在
+                                    // 装配期把「用到才解析」的这段延后：本类只在回调处理时用门面。
+                                    // 处置与 RefundResultProcessor 同因同法。
+                                    @org.springframework.context.annotation.Lazy
+                                    ChannelGateway channelGateway,
                                     BusinessMetrics metrics,
                                     StructuredAuditLogger auditLogger) {
         this.payCallbackService = payCallbackService;
         this.refundCallbackService = refundCallbackService;
         this.paymentRepository = paymentRepository;
-        this.attemptRepository = attemptRepository;
+        this.channelGateway = channelGateway;
         this.metrics = metrics;
         this.auditLogger = auditLogger;
     }
@@ -88,8 +95,11 @@ public class DefaultPaymentResultPort implements PaymentResultPort {
                 reject(payment, rejection);
                 return PayNotifyOutcome.rejected(rejection);
             }
-            // 收敛复用既有链路（终态吸收 + 乱序保护 + 幂等，全部由它保证）
-            payCallbackService.handleCallback(paymentNo, toResult(notified));
+            // 收敛复用既有链路（终态吸收 + 乱序保护 + 幂等，全部由它保证）。
+            // spec 041 / T17：直接把 common-dto 的三档结论交给 Payment 侧，不再经
+            // 渠道域内部件 ChannelResult 中转（ADR-0084 plan §2）。
+            payCallbackService.handleCallback(paymentNo, notified.status(),
+                    notified.channelTransactionId(), notified.reason());
             return PayNotifyOutcome.accepted();
         } catch (BizException ex) {
             log.warn("channel callback processing failed channel={} paymentNo={} reason={}",
@@ -105,7 +115,8 @@ public class DefaultPaymentResultPort implements PaymentResultPort {
 
     @Override
     public void onChannelRefundResult(ChannelRefundNotified notified) {
-        refundCallbackService.handleChannelCallback(notified.refundNo(), toResult(notified));
+        refundCallbackService.handleChannelCallback(notified.refundNo(), notified.status(),
+                notified.channelTransactionId(), notified.reason());
     }
 
     /**
@@ -146,14 +157,16 @@ public class DefaultPaymentResultPort implements PaymentResultPort {
      * 渠道引用校验：本单已记录的引用与通知不一致 ⇒ 拒绝（串号检查）。
      *
      * <p>例外：受理阶段渠道可能还没给流水号（{@code null}），首次通知正是回填时机，
-     * 不算不一致。</p>
+     * 不算不一致——故门面只回带<b>非空</b>引用。</p>
+     *
+     * <p><b>spec 041 / T18</b>：判定规则「<b>任一</b>已记录引用与通知不符即拒绝」保持不变，
+     * 只是取引用这件事经门面（{@link ChannelGateway#recordedPayChannelReferences}），
+     * 本类不再持有 {@code ChannelOrderRepository}（INV-003）。</p>
      */
     private String validateChannelReference(String paymentNo, String channelReference) {
-        for (ChannelOrder candidate : attemptRepository.findByPaymentNo(paymentNo)) {
-            if (ChannelOrder.TYPE_PAYMENT.equals(candidate.getAttemptType())
-                    && candidate.getChannelReference() != null
-                    && !candidate.getChannelReference().equals(channelReference)) {
-                return "channel reference mismatch: recorded=" + candidate.getChannelReference()
+        for (String recorded : channelGateway.recordedPayChannelReferences(paymentNo)) {
+            if (!recorded.equals(channelReference)) {
+                return "channel reference mismatch: recorded=" + recorded
                         + " notified=" + channelReference;
             }
         }
@@ -192,16 +205,5 @@ public class DefaultPaymentResultPort implements PaymentResultPort {
             return "channel_reference";
         }
         return "other";
-    }
-
-    /** 跨域事件 → 网关域结果：三档结论 + 渠道流水号 + 原因，逐字还原（含 UNKNOWN 的流水号）。 */
-    private static ChannelResult toResult(ChannelPayNotified notified) {
-        return ChannelResult.fromNotified(notified.status(),
-                notified.channelTransactionId(), notified.reason());
-    }
-
-    private static ChannelResult toResult(ChannelRefundNotified notified) {
-        return ChannelResult.fromNotified(notified.status(),
-                notified.channelTransactionId(), notified.reason());
     }
 }

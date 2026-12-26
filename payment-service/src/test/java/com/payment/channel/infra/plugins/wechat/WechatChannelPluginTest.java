@@ -36,7 +36,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
  */
 class WechatChannelPluginTest {
 
-    private static final String NOTIFY = "https://example.com/internal/channels/WECHAT/callback";
+    private static final String NOTIFY = "https://example.com/callbacks/channels/WECHAT";
 
     /** 可编排的网关桩，记录被调用情况。 */
     private static final class StubGateway implements WechatGateway {

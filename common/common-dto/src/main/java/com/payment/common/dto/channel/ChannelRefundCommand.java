@@ -8,7 +8,7 @@ package com.payment.common.dto.channel;
  *
  * <p><b>真实渠道退款 MUST 带渠道交易号</b>（{@code channelTransactionId}）：退款是对原支付的操作，
  * 渠道侧靠原交易号定位原单，缺了就无法受理。该值即
- * {@code payment_attempts.channel_reference}，<b>不是</b>平台侧交易号（{@code TX}+雪花）——
+ * {@code channel_orders.channel_reference}，<b>不是</b>平台侧交易号（{@code TX}+雪花）——
  * 混用即 C-12 / S21 事故（ADR-0063）。</p>
  *
  * <p><b>不得出现数值主键</b>（{@code Long} 分量）：由

@@ -2,7 +2,7 @@ package com.payment.payment.application.refund;
 
 import com.payment.common.core.error.BizException;
 import com.payment.common.core.error.ErrorCodes;
-import com.payment.channel.application.ChannelResult;
+import com.payment.common.dto.channel.ChannelRefundStatus;
 import com.payment.payment.domain.Refund;
 import com.payment.payment.domain.RefundRepository;
 import org.springframework.stereotype.Service;
@@ -29,21 +29,31 @@ public class RefundRpcCallbackService {
     /**
      * 渠道异步退款回调（spec 019 / ADR-0067）：渠道受理后延迟推送权威结果。
      * 按业务单号 PMRF 寻址；验签防重放由 {@code ChannelCallbackSignatureFilter} 前置。
+     *
+     * <p><b>spec 041 / T17</b>：入参是 common-dto 的三档结论（{@link ChannelRefundStatus}），
+     * 不再经渠道域内部件 {@code ChannelResult}（ADR-0084 plan §2）。</p>
      */
-    public Refund handleChannelCallback(String refundNo, ChannelResult result) {
+    public Refund handleChannelCallback(String refundNo, ChannelRefundStatus status,
+                                        String channelReference, String reason) {
         Refund refund = requireRefund(refundNo);
-        return resultProcessor.apply(refund, result, RefundResultProcessor.Source.CHANNEL_CALLBACK);
+        return resultProcessor.apply(refund, status, channelReference, reason,
+                RefundResultProcessor.Source.CHANNEL_CALLBACK);
     }
 
     /** 按业务单号人工收敛（ADR-0063）：权威结果端点不接受数值主键。 */
     public Refund resolveRefund(String refundNo, String authoritativeStatus) {
         Refund refund = requireRefund(refundNo);
-        ChannelResult outcome = switch (authoritativeStatus) {
-            case "SUCCEEDED" -> ChannelResult.success(null);
-            case "FAILED" -> ChannelResult.businessFailure(null, "resolved as failed");
-            default -> ChannelResult.businessUnknown("still unknown");
+        ChannelRefundStatus status = switch (authoritativeStatus) {
+            case "SUCCEEDED" -> ChannelRefundStatus.SUCCESS;
+            case "FAILED" -> ChannelRefundStatus.FAILURE;
+            default -> ChannelRefundStatus.UNKNOWN;
         };
-        return resultProcessor.apply(refund, outcome, RefundResultProcessor.Source.RESOLVE);
+        String reason = switch (status) {
+            case SUCCESS -> null;
+            case FAILURE -> "resolved as failed";
+            case UNKNOWN -> "still unknown";
+        };
+        return resultProcessor.apply(refund, status, null, reason, RefundResultProcessor.Source.RESOLVE);
     }
 
     private Refund requireRefund(String refundNo) {

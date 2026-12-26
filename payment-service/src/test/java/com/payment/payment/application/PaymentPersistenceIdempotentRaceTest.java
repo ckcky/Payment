@@ -64,7 +64,7 @@ class PaymentPersistenceIdempotentRaceTest {
         Payment winner = new Payment("txn-race", "order-race", "user-race", 100L, "CNY", IDEMPOTENCY_KEY);
         InMemoryChannelOrderRepository attempts = new InMemoryChannelOrderRepository();
         ChannelOrder stored = attempts.openChannelOrder(winner.getPaymentNo(), "MOCK", 100L, "CNY");
-        winner.start(stored.getId()); // PENDING -> PROCESSING（并发下首次请求已完成这一步）
+        winner.start(stored.getChannelNo()); // PENDING -> PROCESSING（并发下首次请求已完成这一步）
 
         PaymentPersistence persistence = new PaymentPersistence(new RaceLosingRepository(winner));
 

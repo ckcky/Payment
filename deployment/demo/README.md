@@ -55,7 +55,9 @@ bash deployment/start-all.sh
 bash deployment/demo/start-stack.sh
 
 # 2) 复位并灌种子（重建 8 个业务 Schema + 商户/商品/SKU 种子）
-bash deployment/demo/reset.sh        # 需 Docker（docker exec mysql）；若仅重灌数据可用 deployment/demo/seed.sh
+#    ⚠️ APP_ENV 是必需的前置（ADR-0084 决策 4 的 fail-closed 清库门禁）：
+#    缺失或非 development/test 一律拒绝且零删除。
+APP_ENV=development bash deployment/demo/reset.sh   # 需 Docker（docker exec mysql）；若仅重灌数据可用 deployment/demo/seed.sh
 
 # 3) 跑场景（每个脚本自带断言，失败即非零退出）
 bash deployment/demo/scenario-happy-path.sh        # 主链：下单→收银台回调→履约/权益/记账
@@ -118,13 +120,14 @@ bash deployment/demo/stop-stack.sh
 ## 渠道路由演示（spec 028 / ADR-0072、ADR-0073）
 
 - 入口：`bash deployment/demo/scenario-routing.sh`（或经 run-all）；网页版：`http://localhost:8091/routing`（门户「渠道路由」入口）。
-- **前置：payment-service 必须激活 `demo` profile**。脚本的 S3/S4 依赖 `POST /internal/channels/{code}/status`
+- **前置：payment-service 必须激活 `demo` profile**。脚本的 S3/S4 依赖 `POST /internal/channels/{channelCode}/availability`
   把渠道置 `DOWN`，该端点标注 `@Profile("demo")`，未激活时不存在（表现为 404/500）。
   容器模式已在 `docker-compose.yml` 设 `SPRING_PROFILES_ACTIVE: demo`；宿主模式经 `start-demo.sh` 同值传递。
 - 该端点是**纯内存覆盖，重启即回到配置值**；`demo/reset.sh` 只重建数据库、不碰它。脚本开头有
   `⓪a 复位渠道可用性` 把四个渠道显式置回 `UP`，以避免上轮失败残留导致误报。
-- **断言口径**：渠道归属一律读 `payment_attempts.channel_code` **列**（经 `/demo/trace?orderId=`），
+- **断言口径**：渠道归属一律读 `channel_orders.channel_code` **列**（经 `/demo/trace?orderId=`），
   **不以渠道引用字符串的形态为准**，也不读 `payments` 表——该表**没有** `channel_code` 列。
+  （渠道单表在 spec 041 由 `payment_attempts` 正名为 `channel_orders`。）
 
 ## 审计演示（spec 017）
 
@@ -179,7 +182,7 @@ PAYMENT_ALIPAY_SANDBOX_ENABLED=true \
 PAYMENT_ALIPAY_SANDBOX_APP_ID=<沙箱应用 appId> \
 PAYMENT_ALIPAY_SANDBOX_APP_PRIVATE_KEY=<应用私钥> \
 PAYMENT_ALIPAY_SANDBOX_ALIPAY_PUBLIC_KEY=<支付宝公钥> \
-PAYMENT_CHANNEL_NOTIFY_URL=https://<公网可达域名>/internal/channels/ALIPAY/callback \
+PAYMENT_CHANNEL_NOTIFY_URL=https://<公网可达域名>/callbacks/channels/ALIPAY \
   bash deployment/start-all.sh
 ```
 
@@ -206,7 +209,7 @@ PAYMENT_CHANNEL_NOTIFY_URL=https://<公网可达域名>/internal/channels/ALIPAY
   对应的 payment-service 变量：
 
   ```bash
-  export PAYMENT_CHANNEL_NOTIFY_URL=https://chance-eligibly-mutiny.ngrok-free.dev/internal/channels/ALIPAY/callback
+  export PAYMENT_CHANNEL_NOTIFY_URL=https://chance-eligibly-mutiny.ngrok-free.dev/callbacks/channels/ALIPAY
   export PAYMENT_CHANNEL_RETURN_URL=https://chance-eligibly-mutiny.ngrok-free.dev/cashier/return
   ```
 
@@ -233,7 +236,7 @@ PAYMENT_CHANNEL_NOTIFY_URL=https://<公网可达域名>/internal/channels/ALIPAY
 
   ```bash
   curl -s --noproxy '*' -X POST -d 'out_trade_no=probe' \
-    https://chance-eligibly-mutiny.ngrok-free.dev/internal/channels/ALIPAY/callback
+    https://chance-eligibly-mutiny.ngrok-free.dev/callbacks/channels/ALIPAY
   ```
 
   ⚠️ 探针**必须带 `-d`（或显式 `Content-Type: application/x-www-form-urlencoded`）**。
@@ -256,7 +259,7 @@ PAYMENT_CHANNEL_NOTIFY_URL=https://<公网可达域名>/internal/channels/ALIPAY
 - **支付宝沙箱动线**：下单 → 建 `ALIPAY` 支付单（`X-Dye-Tag: SANDBOX`）→ `charge` 真实调 `alipay.trade.page.pay`
   拿回**自动提交表单 HTML**（`PayCredential.FORM_HTML`，⚠️ **不是 URL** —— 详见下方「沙箱收银台怎么付」）→
   浏览器打开**支付宝沙箱收银台** → 用沙箱买家账号付款 →
-  支付宝异步通知打到 `POST /internal/channels/ALIPAY/callback` → 三段式校验（验签 → 渠道引用/金额/币种 → 收敛）
+  支付宝异步通知打到 `POST /callbacks/channels/ALIPAY` → 三段式校验（验签 → 渠道引用/金额/币种 → 收敛）
   通过后收敛 `SUCCEEDED`，订单 `PAID`。沙箱下单后 `charge` 阶段 payment 停 `PROCESSING`（凭证待支付，INV-6）。
 
 ### 沙箱收银台怎么付（⚠️ 踩坑高发区）

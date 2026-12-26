@@ -1800,7 +1800,7 @@
         },
         "overrides": []
       },
-      "description": "非 GET 的 /internal/**（排除 /internal/channels.*，回调时延由对端决定）。目标 1s [目标]。"
+      "description": "非 GET 的 /internal/**（排除 /internal/channels.* 旧面；回调已迁至 /callbacks/channels/**，天然不在选择器内，时延由对端决定）。目标 1s [目标]。"
     },
     {
       "id": 133,

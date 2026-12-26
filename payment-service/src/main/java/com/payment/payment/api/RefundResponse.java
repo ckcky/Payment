@@ -8,15 +8,18 @@ import com.payment.payment.domain.RefundStatus;
  *
  * <p>spec 019（ADR-0067）：{@code transactionRefundNo} 为上层交易退款单（TXRF，双号互记）；
  * 存量手工退款为 {@code null}。</p>
+ *
+ * <p><b>spec 041 / T19</b>：移除 {@code Long id}——ADR-0084 决策 3 明确「禁止 {@code id}、
+ * {@code attemptId} 等数值主键跨 HTTP 或跨域端口出现（ADR-0063）」。对外寻址一律
+ * {@code refundNo}（PMRF）。</p>
  */
-public record RefundResponse(Long id, String refundNo, String transactionRefundNo, String paymentNo,
+public record RefundResponse(String refundNo, String transactionRefundNo, String paymentNo,
                              String orderNo, long amountMinor, String currencyCode,
                              String status, String failureReason) {
 
     public static RefundResponse from(Refund refund) {
         RefundStatus status = refund.getStatus();
         return new RefundResponse(
-                refund.getId(),
                 refund.getRefundNo(),
                 refund.getTransactionRefundNo(),
                 refund.getPaymentNo(),

@@ -173,7 +173,7 @@ groups:
           owner: ledger
         annotations:
           summary: "台账补投耗尽置 ABANDONED（只能人工）"
-          description: "过去 10 分钟 {{ $value }} 行台账重试耗尽。第一步：台账 ABANDONED 列表人工 POST /internal/*/pending-postings/{id}/replay；第二步：核对对账 MISSING_POSTING。"
+          description: "过去 10 分钟 {{ $value }} 行台账重试耗尽。第一步：台账 ABANDONED 列表人工重放（payment-service：POST /internal/payments/pending-postings/{idempotencyKey}/replay，spec 041 B9 正名；reconciliation/settlement 仍为数值 {id}）；第二步：核对对账 MISSING_POSTING。"
           runbook_url: "docs/operations/runbook.md#5-告警处置"
           dashboard_url: "Grafana › PaymentArch › 资金健康"
 

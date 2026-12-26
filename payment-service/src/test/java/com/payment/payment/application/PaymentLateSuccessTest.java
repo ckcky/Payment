@@ -4,7 +4,7 @@ import com.payment.common.core.observability.MicrometerBusinessMetrics;
 import com.payment.common.core.observability.StructuredAuditLogger;
 import com.payment.common.dto.rpc.PaymentSucceededRequest;
 import com.payment.common.dto.rpc.RefundResultNotification;
-import com.payment.channel.application.ChannelResult;
+import com.payment.common.dto.channel.ChannelPayStatus;
 import com.payment.payment.domain.Payment;
 import com.payment.payment.domain.PaymentStatus;
 import com.payment.channel.infra.plugins.mock.MockChannelAdapter;
@@ -37,7 +37,7 @@ class PaymentLateSuccessTest {
     }
 
     private PaymentResultProcessor processor() {
-        return new PaymentResultProcessor(stack.payments, stack.attempts, stack.order,
+        return new PaymentResultProcessor(stack.payments, stack.gateway, stack.order,
                 facts -> {
                 },
                 new MicrometerBusinessMetrics(registry),
@@ -52,7 +52,7 @@ class PaymentLateSuccessTest {
         stack.payments.save(payment);
 
         int notifiedBefore = stack.order.succeededRequests.size();
-        boolean changed = processor().applyAndNotify(payment.getPaymentNo(), ChannelResult.success("ref-late"));
+        boolean changed = processor().applyAndNotify(payment.getPaymentNo(), ChannelPayStatus.SUCCESS, "ref-late", null);
 
         // 终态吸收：Payment 不复活（R-3），apply 返回 false
         assertThat(changed).isFalse();
@@ -70,12 +70,12 @@ class PaymentLateSuccessTest {
     @Test
     void duplicateSuccessOnSucceededIsNotLate() {
         Payment payment = unknownPayment();
-        processor().applyAndNotify(payment.getPaymentNo(), ChannelResult.success("ref-first"));
+        processor().applyAndNotify(payment.getPaymentNo(), ChannelPayStatus.SUCCESS, "ref-first", null);
         assertThat(stack.payments.findByPaymentNo(payment.getPaymentNo()).orElseThrow().getStatus())
                 .isEqualTo(PaymentStatus.SUCCEEDED);
 
         int notifiedBefore = stack.order.succeededRequests.size();
-        boolean changed = processor().applyAndNotify(payment.getPaymentNo(), ChannelResult.success("ref-replay"));
+        boolean changed = processor().applyAndNotify(payment.getPaymentNo(), ChannelPayStatus.SUCCESS, "ref-replay", null);
 
         // 重复 SUCCESS：终态吸收，无通知、无 late 误报
         assertThat(changed).isFalse();

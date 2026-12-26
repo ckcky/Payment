@@ -1,7 +1,7 @@
 package com.payment.payment.contract;
 
 import com.payment.payment.application.PaymentApplicationService;
-import com.payment.channel.application.ChannelResult;
+import com.payment.common.dto.channel.ChannelPayStatus;
 import com.payment.payment.domain.Payment;
 import com.payment.payment.domain.PaymentStatus;
 import com.payment.channel.infra.plugins.mock.MockChannelAdapter;
@@ -27,7 +27,7 @@ class PaymentCallbackContractTest {
         Payment payment = service.createPaymentIntent(stack.command("k1"));
         assertThat(payment.getStatus()).isEqualTo(PaymentStatus.UNKNOWN);
 
-        boolean changed = stack.callback.handleCallback(payment.getPaymentNo(), ChannelResult.success("ref-cb"));
+        boolean changed = stack.callback.handleCallback(payment.getPaymentNo(), ChannelPayStatus.SUCCESS, "ref-cb", null);
         assertThat(changed).isTrue();
         assertThat(service.getPaymentByNo(payment.getPaymentNo()).getStatus()).isEqualTo(PaymentStatus.SUCCEEDED);
         // T023：SUCCESS 通知 order 恰好 1 次
@@ -40,10 +40,10 @@ class PaymentCallbackContractTest {
                 stack.appService(new MockChannelAdapter(MockChannelAdapter.Scenario.TIMEOUT));
         Payment payment = service.createPaymentIntent(stack.command("k1"));
 
-        stack.callback.handleCallback(payment.getPaymentNo(), ChannelResult.success("ref-cb"));
+        stack.callback.handleCallback(payment.getPaymentNo(), ChannelPayStatus.SUCCESS, "ref-cb", null);
         int requestsAfterFirst = stack.order.succeededRequests.size();
 
-        boolean changed = stack.callback.handleCallback(payment.getPaymentNo(), ChannelResult.success("ref-cb"));
+        boolean changed = stack.callback.handleCallback(payment.getPaymentNo(), ChannelPayStatus.SUCCESS, "ref-cb", null);
         assertThat(changed).isFalse();
         assertThat(stack.order.succeededRequests).hasSize(requestsAfterFirst);
     }
@@ -55,7 +55,7 @@ class PaymentCallbackContractTest {
         assertThat(payment.getStatus()).isEqualTo(PaymentStatus.SUCCEEDED);
 
         boolean changed = stack.callback.handleCallback(
-                payment.getPaymentNo(), ChannelResult.businessFailure("ref", "late decline"));
+                payment.getPaymentNo(), ChannelPayStatus.FAILURE, "ref", "late decline");
         assertThat(changed).isFalse();
         assertThat(service.getPaymentByNo(payment.getPaymentNo()).getStatus()).isEqualTo(PaymentStatus.SUCCEEDED);
         // T023 + Feature 016（FR-001）：同步 charge 成功已通知 order 恰一次；
@@ -70,7 +70,7 @@ class PaymentCallbackContractTest {
         Payment payment = service.createPaymentIntent(stack.command("k1"));
         int requestsAfterFirst = stack.order.succeededRequests.size();
 
-        boolean changed = stack.callback.handleCallback(payment.getPaymentNo(), ChannelResult.businessUnknown("still unknown"));
+        boolean changed = stack.callback.handleCallback(payment.getPaymentNo(), ChannelPayStatus.UNKNOWN, null, "still unknown");
         assertThat(changed).isFalse();
         assertThat(service.getPaymentByNo(payment.getPaymentNo()).getStatus()).isEqualTo(PaymentStatus.UNKNOWN);
         assertThat(stack.order.succeededRequests).hasSize(requestsAfterFirst);

@@ -3,8 +3,10 @@ package com.payment.payment.application;
 import com.payment.common.core.observability.BusinessMetrics;
 import com.payment.common.core.observability.MicrometerBusinessMetrics;
 import com.payment.common.core.observability.StructuredAuditLogger;
-import com.payment.channel.application.ChannelResult;
-import com.payment.payment.application.reliability.PaymentRetryService;
+import com.payment.common.dto.channel.ChannelPayStatus;
+import com.payment.channel.application.DefaultChannelGateway;
+import com.payment.channel.application.SingleChannelRegistry;
+import com.payment.channel.application.port.ChannelGateway;
 import com.payment.payment.application.PaymentPersistence;
 import com.payment.payment.domain.Payment;
 import com.payment.payment.domain.PaymentStatus;
@@ -31,12 +33,17 @@ class PaymentMetricsTest {
     private final StructuredAuditLogger audit = new StructuredAuditLogger();
 
     private PaymentApplicationService appService(MockChannelAdapter channel) {
-        PaymentResultProcessor processor =
-                new PaymentResultProcessor(payments, attempts, order);
-        PaymentRetryService retryService = new PaymentRetryService(channel,
-                PaymentTestStack.fastRetryConfig(), metrics);
+        // spec 041 / T16：扣款（开渠道单 / 内联重试 / 收敛）收进网关模板方法。
+        ChannelGateway gateway = new DefaultChannelGateway(
+                new SingleChannelRegistry(channel), null, null, attempts,
+                PaymentTestStack.fastRetryPolicy());
         return new PaymentApplicationService(payments, new PaymentPersistence(payments),
-                retryService, order, metrics, audit, attempts);
+                order, metrics, audit, gateway);
+    }
+
+    /** 回调 / 收敛路径的渠道网关门面（spec 041 / T17）：无注册表，收敛只需渠道单服务。 */
+    private ChannelGateway gateway() {
+        return new DefaultChannelGateway(null, null, null, attempts, PaymentTestStack.fastRetryPolicy());
     }
 
     private CreatePaymentCommand command(String idempotencyKey) {
@@ -74,10 +81,10 @@ class PaymentMetricsTest {
     void duplicateCallbackIncrementsDuplicateCounter() {
         Payment payment = appService(new MockChannelAdapter()).createPaymentIntent(command("k1"));
 
-        PaymentResultProcessor processor = new PaymentResultProcessor(payments, attempts, order);
+        PaymentResultProcessor processor = new PaymentResultProcessor(payments, gateway(), order);
         PaymentCallbackService callback = new PaymentCallbackService(processor, payments, metrics, audit);
 
-        boolean changed = callback.handleCallback(payment.getPaymentNo(), ChannelResult.success("late-ref"));
+        boolean changed = callback.handleCallback(payment.getPaymentNo(), ChannelPayStatus.SUCCESS, "late-ref", null);
 
         assertThat(changed).isFalse();
         assertThat(registry.get("payment.duplicate_callback").counter().count()).isEqualTo(1.0);
@@ -89,11 +96,11 @@ class PaymentMetricsTest {
                 .createPaymentIntent(command("k1"));
         assertThat(payment.getStatus()).isEqualTo(PaymentStatus.UNKNOWN);
 
-        PaymentResultProcessor processor = new PaymentResultProcessor(payments, attempts, order);
+        PaymentResultProcessor processor = new PaymentResultProcessor(payments, gateway(), order);
         PaymentUnknownResolutionService resolution =
                 new PaymentUnknownResolutionService(payments, processor, metrics, audit);
 
-        Payment resolved = resolution.resolve(payment.getPaymentNo(), ChannelResult.success("authoritative"));
+        Payment resolved = resolution.resolve(payment.getPaymentNo(), ChannelPayStatus.SUCCESS, "authoritative", null);
 
         assertThat(resolved.getStatus()).isEqualTo(PaymentStatus.SUCCEEDED);
         assertThat(registry.get("payment.succeeded").counter().count()).isEqualTo(1.0);

@@ -27,6 +27,14 @@ BASELINE_FILE="$SCHEMA_DIR/baseline/033.sql"
 WORKDIR="$(mktemp -d /tmp/schema-replay.XXXXXX)"
 trap 'rm -rf "$WORKDIR"' EXIT
 
+# 清库环境硬门禁（ADR-0084 决策 4；spec 041 / T20；SC-012）：fail-closed。
+# 本脚本会 DROP 目标实例上的**全部**用户库 ⇒ 必须显式 APP_ENV=development|test
+# （缺失或为其他值一律拒绝且零删除），且主机必须是本地回环。
+# CI 由 workflow 的 job env 注入 APP_ENV=test（.github/workflows/schema.yml）。
+# shellcheck source=lib-destructive-guard.sh
+source "$HERE/lib-destructive-guard.sh"
+guard_destructive_operation "schema-replay.sh" "$HOST_ARG"
+
 client() {
   MYSQL_PWD="$PASS_ARG" mysql --protocol=tcp -h "$HOST_ARG" -P "$PORT_ARG" -u "$USER_ARG" \
     --default-character-set=utf8mb4 "$@"

@@ -1,21 +1,22 @@
 package com.payment.payment.application.refund;
 
+import com.payment.common.dto.channel.ChannelPayStatus;
+import com.payment.common.dto.channel.ChannelQueryCommand;
+import com.payment.common.dto.channel.ChannelQuerySnapshot;
+import com.payment.common.dto.channel.ChannelRefundStatus;
+import com.payment.common.dto.channel.ChannelTarget;
+import com.payment.common.core.error.BizException;
+import com.payment.common.core.error.ErrorCodes;
 import com.payment.common.core.observability.BusinessMetrics;
 import com.payment.common.core.trace.TraceContext;
 import com.payment.channel.application.port.ChannelGateway;
-import com.payment.channel.application.ChannelResult;
-import com.payment.channel.application.QueryStatusRequest;
 import com.payment.payment.application.reliability.ReliabilityConfig;
-import com.payment.channel.domain.ChannelOrder;
-import com.payment.channel.domain.ChannelOrderRepository;
-import com.payment.channel.domain.ChannelOrderStatus;
 import com.payment.payment.domain.Refund;
 import com.payment.payment.domain.RefundRepository;
 import com.payment.payment.domain.RefundStatus;
 import java.time.Duration;
 import java.time.Instant;
 import java.time.temporal.ChronoUnit;
-import java.util.Comparator;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
 import org.slf4j.Logger;
@@ -48,7 +49,6 @@ public class RefundUnknownQueryScheduler {
     private static final String MODULE = "refund";
 
     private final RefundRepository refundRepository;
-    private final ChannelOrderRepository attemptRepository;
     /** 渠道网关门面（spec 037 / FR-007 / INV-1）：按<b>已记录</b>渠道码精确查询，门面不重新选路（INV-6）。 */
     private final ChannelGateway channelGateway;
     private final RefundResultProcessor resultProcessor;
@@ -62,13 +62,11 @@ public class RefundUnknownQueryScheduler {
     private final Map<String, Boolean> exhaustedReported = new ConcurrentHashMap<>();
 
     public RefundUnknownQueryScheduler(RefundRepository refundRepository,
-                                       ChannelOrderRepository attemptRepository,
                                        ChannelGateway channelGateway,
                                        RefundResultProcessor resultProcessor,
                                        ReliabilityConfig config,
                                        BusinessMetrics metrics) {
         this.refundRepository = refundRepository;
-        this.attemptRepository = attemptRepository;
         this.channelGateway = channelGateway;
         this.resultProcessor = resultProcessor;
         this.config = config;
@@ -125,57 +123,56 @@ public class RefundUnknownQueryScheduler {
      * 保持 UNKNOWN（不猜成败，R-3）。
      */
     private boolean queryOnce(Refund refund) {
-        RecordedTarget target = resolveRecordedTarget(refund);
-        QueryStatusRequest queryRequest = new QueryStatusRequest(refund.getPaymentNo(),
-                refund.getTransactionNo(), refund.getIdempotencyKey(), target.channelReference());
+        ChannelTarget target = resolveRecordedTarget(refund);
+        // spec 041 / T18：查询契约改为 common-dto 的 ChannelQueryCommand / ChannelQuerySnapshot。
         // spec 030 / FR-271：调度线程无入站模态上下文，用**落库的模态**包裹渠道调用
         // spec 037 / T4：解析与调用都经门面（按 target 记录的渠道码精确查询，不选路）
         // spec 037 / T5b（FR-013）：模态的**施加**收进门面（网关域），本类不再读染色上下文
         String channelCode = target.channelCode();
         metrics.counter("refund.query", 1.0, "module", MODULE);
-        ChannelResult result = channelGateway.query(channelCode, target.mode(), queryRequest);
-        if (result.status() == ChannelResult.Status.UNKNOWN) {
+        ChannelQueryCommand queryCommand = new ChannelQueryCommand(target.channelNo(),
+                refund.getPaymentNo(), channelCode, refund.getTransactionNo(),
+                refund.getIdempotencyKey(), target.channelReference());
+        ChannelQuerySnapshot snapshot = channelGateway.query(queryCommand, target.mode());
+        if (snapshot.status() == ChannelPayStatus.UNKNOWN) {
             return false; // 渠道无记录 / 仍不明确：保持 UNKNOWN
         }
-        Refund convergedRefund = resultProcessor.apply(refund, result, RefundResultProcessor.Source.CHANNEL_QUERY);
+        // spec 041 / T18：`ChannelQuerySnapshot.status` 的类型是 `ChannelPayStatus`
+        // （契约名即「支付状态快照」），退款查询复用它，按**枚举值**映射到 `ChannelRefundStatus`
+        // ——两个枚举刻意分离（T17 定案），此处是唯一需要跨口径翻译的调用点。
+        ChannelRefundStatus status = switch (snapshot.status()) {
+            case SUCCESS -> ChannelRefundStatus.SUCCESS;
+            case FAILURE -> ChannelRefundStatus.FAILURE;
+            case UNKNOWN -> ChannelRefundStatus.UNKNOWN;
+        };
+        Refund convergedRefund = resultProcessor.apply(refund, status, snapshot.channelTransactionId(),
+                snapshot.reason(), RefundResultProcessor.Source.CHANNEL_QUERY);
         log.info("退款主动查询收敛 refundNo={} status={} channelRef={}",
-                refund.getRefundNo(), convergedRefund.getStatus(), result.channelReference());
+                refund.getRefundNo(), convergedRefund.getStatus(), snapshot.channelTransactionId());
         return true;
     }
 
     /**
-     * 反向路径目标（INV-6 / spec 030 FR-272）：REFUND 尝试行记录的渠道码 + 模态 + 渠道退款流水号，
-     * 三者同源——<b>绝不调 Router 重新选路</b>（退款换渠道 = 钱退错地方）。
+     * 反向路径目标（INV-6 / spec 030 FR-272）：REFUND 渠道单记录的渠道码 + 模态 + 渠道退款流水号
+     * + 渠道单业务单号，四者同源——<b>绝不调 Router 重新选路</b>（退款换渠道 = 钱退错地方）。
      *
-     * <p>与 {@code ChannelQueryService#resolveRecordedTarget} 同型：取
-     * {@code attempt_type=REFUND}、非 PENDING、有渠道码的行，按 id 升序取第一条（最先建）。
-     * 找不到记录行时抛 {@code INTERNAL_ERROR}（FR-273：不知道走哪个渠道的退款，问任何渠道都无意义），
+     * <p>选择规则（{@code attempt_type=REFUND}、非 PENDING、有渠道码、按 id 升序取第一条）
+     * 是<b>渠道单语义</b>，spec 041 / T18 已收进 {@link ChannelGateway#recordedRefundTarget}；
+     * 本类只拿一个 {@link ChannelTarget} 事实，不再持有渠道单仓储（INV-003）。</p>
+     *
+     * <p>找不到记录行时抛 {@code INTERNAL_ERROR}（FR-273：不知道走哪个渠道的退款，问任何渠道都无意义），
      * 由 {@link #scanRound} 的单条容错吸收并计数。</p>
      *
-     * <p>spec 037 / T4：承载<b>渠道码字符串</b>而非渠道实现——实现由门面在调用时解析；
-     * 且解析的可行性在此刻先验校验，使「渠道码未注册」在渠道调用与 {@code refund.query}
-     * 计数<b>之前</b>就暴露（与改造前 {@code resolve} 的位置逐字等价，NFR-2）。</p>
+     * <p>spec 037 / T4：解析的可行性在此刻先验校验，使「渠道码未注册」在渠道调用与
+     * {@code refund.query} 计数<b>之前</b>就暴露（与改造前 {@code resolve} 的位置逐字等价，NFR-2）。</p>
      */
-    private RecordedTarget resolveRecordedTarget(Refund refund) {
-        ChannelOrder attempt = attemptRepository.findByPaymentNo(refund.getPaymentNo()).stream()
-                .filter(a -> ChannelOrder.TYPE_REFUND.equals(a.getAttemptType()))
-                .filter(a -> a.getStatus() != ChannelOrderStatus.PENDING)
-                .filter(a -> a.getChannelCode() != null && !a.getChannelCode().isBlank())
-                .sorted(Comparator.comparing(ChannelOrder::getId,
-                        Comparator.nullsLast(Comparator.naturalOrder())))
-                .findFirst()
-                .orElseThrow(() -> com.payment.common.core.error.BizException.of(
-                        com.payment.common.core.error.ErrorCodes.INTERNAL_ERROR,
+    private ChannelTarget resolveRecordedTarget(Refund refund) {
+        ChannelTarget target = channelGateway.recordedRefundTarget(refund.getPaymentNo())
+                .orElseThrow(() -> BizException.of(ErrorCodes.INTERNAL_ERROR,
                         "no recorded refund channel for payment " + refund.getPaymentNo()
                                 + "; refund query must not pick an arbitrary channel"));
-        channelGateway.requireRegistered(attempt.getChannelCode());
-        return new RecordedTarget(attempt.getChannelCode(),
-                attempt.getChannelMode(), attempt.getChannelReference());
-    }
-
-    /** 反向路径调用目标：渠道码 + 落库模态 + 渠道退款流水号（必须同源，见上）。 */
-    private record RecordedTarget(String channelCode, com.payment.common.core.dye.DyeMode mode,
-                                  String channelReference) {
+        channelGateway.requireRegistered(target.channelCode());
+        return target;
     }
 
     /** 扫描期年龄分桶观测（spec 034 §7.2 / T14；label 仅 bucket+module，无单号）。 */

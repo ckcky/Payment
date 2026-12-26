@@ -5,6 +5,9 @@
 #       → TRUNCATE 各业务表（不断连接，服务无需重启）→ 通过 HTTP API 灌种子
 #       （merchant 内存仓储 + catalog 商品/SKU）。
 # 前提：docker compose 的 MySQL（容器名 payment-mysql）与服务已启动（bash deployment/start-all.sh）。
+#       ⚠️ 并且必须显式声明 APP_ENV=development|test —— 清库是不可逆操作，
+#          ADR-0084 决策 4 要求 fail-closed：缺失或非 dev/test 一律拒绝且零删除。
+# 用法：APP_ENV=development bash deployment/demo/reset.sh
 set -euo pipefail
 
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -19,6 +22,13 @@ MYSQL_CONTAINER="${MYSQL_CONTAINER:-payment-mysql}"
 REDIS_CONTAINER="${REDIS_CONTAINER:-payment-redis}"
 db_mysql() { docker exec -i "$MYSQL_CONTAINER" mysql -uroot -proot "$@"; }
 redis_cli() { docker exec "$REDIS_CONTAINER" redis-cli "$@"; }
+
+# 清库环境硬门禁（ADR-0084 决策 4；spec 041 / T20；SC-012）：fail-closed。
+# 本脚本会 TRUNCATE 8 个业务库，属不可逆操作 ⇒ 必须显式 APP_ENV=development|test，
+# 缺失或为其他值一律拒绝且零删除。跑法：APP_ENV=development bash deployment/demo/reset.sh
+# shellcheck source=../lib-destructive-guard.sh
+source "$ROOT_DIR/deployment/lib-destructive-guard.sh"
+guard_destructive_operation "demo/reset.sh" "${MYSQL_HOST:-}"
 
 SCHEMA_DIR="$ROOT_DIR/deployment/schema"
 # Feature 015（ADR-0064）后 refund 库已退役，退款表在 payment 库内，随 payment 一起清
@@ -49,8 +59,15 @@ done
 # 而 03-payment-schema.sql 仍按历史形态建 payment_attempts（改动它会连带破坏 016 / 037
 # 这些按旧表名写的迁移）⇒ 漏放则库里没有 channel_orders，渠道单的所有读写全部报
 # UnknownTable。MUST 排在其余 payment 表迁移之后。
+# 该脚本第 ② 步还会清理「新旧并存」的空壳 payment_attempts（仅当旧表 0 行时删除；
+# 非空则只打提示、拒绝自动删除）——存量卷上重放本 reset 时会用到。
+# 041-payments-channel-no.sql 必须登记（spec 041 / T16+T20）：payments 的
+# current_attempt_id(BIGINT) → channel_no(VARCHAR)。03-payment-schema.sql 走
+# CREATE TABLE IF NOT EXISTS，存量卷不会改列 ⇒ 漏放则 payments 缺 channel_no、
+# 多出 current_attempt_id，支付单的所有读写全部报 Unknown column。
 for f in 027-user-payment-limit.sql 032-reconciliation-statement.sql 034-pending-postings.sql \
-         037-payment-attempt-channel-no.sql 041-channel-orders-rename.sql; do
+         037-payment-attempt-channel-no.sql 041-channel-orders-rename.sql \
+         041-payments-channel-no.sql; do
   db_mysql < "$SCHEMA_DIR/$f"
   echo "    migrated $f"
 done

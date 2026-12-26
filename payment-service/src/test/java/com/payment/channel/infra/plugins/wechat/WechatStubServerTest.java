@@ -56,7 +56,7 @@ class WechatStubServerTest {
     private static final String MERCHANT_SERIAL = "MERCHANT_SERIAL_TEST_0001";
     private static final String PLATFORM_KEY_ID = "PUB_KEY_ID_TEST_0001";
     private static final String API_V3_KEY = "0123456789abcdef0123456789abcdef";
-    private static final String NOTIFY = "https://example.com/internal/channels/WECHAT/callback";
+    private static final String NOTIFY = "https://example.com/callbacks/channels/WECHAT";
     private static final String CODE_URL = "weixin://wxpay/bizpayurl?pr=STUB0001";
 
     private static HttpServer server;

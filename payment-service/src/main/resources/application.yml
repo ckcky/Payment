@@ -152,7 +152,7 @@ payment:
       MOCK:   { enabled: true,  priority: 90 }
     # per-channel 可用性（Feature 028 / FR-034、FR-035）：**静态配置桩**，不做真实探测。
     # UP = 正常；DEGRADED = 保留候选但排序降级；DOWN = 排除出候选集（显式指定则 409 CHANNEL_UNAVAILABLE）。
-    # 留空 = 全部按 UP 处理；演示期可用 POST /internal/channels/{code}/status 覆盖（仅 demo profile）。
+    # 留空 = 全部按 UP 处理；演示期可用 POST /internal/channels/{channelCode}/availability 覆盖（仅 demo profile）。
     # 注意：可用性不读任何熔断器状态（D6 / S11；034-F 起出站已无熔断器）。
     availability: {}
   # 用户支付限额（spec 027 / ADR-0071）

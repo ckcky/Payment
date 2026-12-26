@@ -1,8 +1,12 @@
 # Tasks: 040-payment-api-surface-consolidation
 
-**Feature**：040　**Status**：Draft（与 spec.md 一致）　**日期**：2026-09-26
+**Feature**：040　**Status**：Superseded by [041](../041-payment-service-governance/spec.md)（与 spec.md 一致，2026-09-26 ADR-0084 H-041-6）　**日期**：2026-09-26
 
-> 主执行清单。业务需求见 [spec.md](spec.md)，实现路径见 [plan.md](plan.md)。
+> ⚠️ **本清单未执行，也无需执行**：040 的 API 面治理目标由 041 的一次性 API 替换整体吸收，
+> 仍被沿用的结论已转入 [041 migration-map.md](../041-payment-service-governance/migration-map.md)。
+> 下方未勾选任务为**被取代的历史设计**，不是 stage-05 的待办欠账。
+>
+> 主执行清单（历史）。业务需求见 [spec.md](spec.md)，实现路径见 [plan.md](plan.md)。
 > 每个任务完成后打勾 `- [x]` 并跑一次 `./mvnw -B -pl payment-service -am test`。
 
 **分支**：`git checkout -b feature/040-payment-api-surface-consolidation master`

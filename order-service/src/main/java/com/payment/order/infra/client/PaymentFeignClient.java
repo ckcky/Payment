@@ -18,8 +18,12 @@ import org.springframework.web.bind.annotation.RequestBody;
 @FeignClient(name = "payment-service", configuration = PaymentFeignConfig.class)
 public interface PaymentFeignClient extends PaymentGateway {
 
-    /** spec 041：支付创建端点统一为 {@code POST /payments/pay}。 */
-    @PostMapping("/payments/pay")
+    /**
+     * spec 041 / T19（ADR-0084 决策 3）：支付创建端点由 {@code POST /payments/pay}
+     * 统一为 {@code POST /api/payments}。旧路径在本次一次性替换后不存在
+     * （不保留转发 / 别名 / deprecated 兼容层）。
+     */
+    @PostMapping("/api/payments")
     @Override
     CreatePaymentResponse createPayment(@RequestBody CreatePaymentRequest request);
 

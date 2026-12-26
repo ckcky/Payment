@@ -27,7 +27,7 @@ class PaymentControllerPayTest {
 
     private static Payment processingPayment(long id) {
         return Payment.rehydrate(id, "PM-test", "txn-1", "order-9", "user-1", 9900, "CNY",
-                "idem-pay-url-1", PaymentStatus.PROCESSING, 1L, null, 0, null, 0, 1, "M001");
+                "idem-pay-url-1", PaymentStatus.PROCESSING, "CH-test-1", null, 0, null, 0, 1, "M001");
     }
 
     private static CreatePaymentRequest request(String channelCode) {
@@ -71,7 +71,7 @@ class PaymentControllerPayTest {
     }
 
     @Test
-    @DisplayName("查询：paymentNo 与 transactionId 一并交给应用服务，Controller 不做寻址判断")
+    @DisplayName("查询：paymentNo 交给应用服务按业务单号寻址，Controller 不做寻址判断")
     void queryDelegatesBothCriteria() {
         PaymentApplicationService appService = mock(PaymentApplicationService.class);
         PaymentUnknownResolutionService resolution = mock(PaymentUnknownResolutionService.class);
@@ -79,7 +79,8 @@ class PaymentControllerPayTest {
 
         PaymentController controller = new PaymentController(appService, resolution);
 
-        assertThat(controller.query("PM-test", null).paymentNo()).isEqualTo("PM-test");
+        // spec 041 / T19：寻址拆成 byPaymentNo（路径变量）/ byTransactionNo（查询参数）两个方法
+        assertThat(controller.byPaymentNo("PM-test").paymentNo()).isEqualTo("PM-test");
         verify(appService).queryPayment("PM-test", null);
     }
 }

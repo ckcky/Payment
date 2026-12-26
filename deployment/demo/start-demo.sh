@@ -4,6 +4,12 @@ set -euo pipefail
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 cd "$ROOT_DIR"
 
+# 清库环境硬门禁（ADR-0084 决策 4）：本脚本尾部会调用 reset.sh（fail-closed 清库）。
+# 在**起栈之前**先过门禁，避免起了 10 个进程才发现 APP_ENV 没声明。
+# shellcheck source=../lib-destructive-guard.sh
+source "$ROOT_DIR/deployment/lib-destructive-guard.sh"
+guard_destructive_operation "demo/start-demo.sh" "${MYSQL_HOST:-}"
+
 require_cmd() {
   local cmd="$1"
   if ! command -v "$cmd" >/dev/null 2>&1; then

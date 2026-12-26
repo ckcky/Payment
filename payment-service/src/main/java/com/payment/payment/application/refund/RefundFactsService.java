@@ -1,9 +1,8 @@
 package com.payment.payment.application.refund;
 
+import com.payment.channel.application.port.ChannelGateway;
+import com.payment.common.dto.channel.ChannelTarget;
 import com.payment.payment.domain.Payment;
-import com.payment.channel.domain.ChannelOrder;
-import com.payment.channel.domain.ChannelOrderRepository;
-import com.payment.channel.domain.ChannelOrderStatus;
 import com.payment.payment.domain.PaymentRepository;
 import com.payment.payment.api.dto.RefundFactResponse;
 import com.payment.payment.domain.Refund;
@@ -11,7 +10,6 @@ import com.payment.payment.domain.RefundRepository;
 import com.payment.payment.domain.RefundStatus;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
-import java.util.Comparator;
 import java.util.List;
 import java.util.Optional;
 import org.slf4j.Logger;
@@ -23,13 +21,16 @@ import org.springframework.stereotype.Service;
  * 供 reconciliation-service 拉取并与渠道账单逐笔核对。
  *
  * <p>Feature 016（FR-017 / N4 修复）：渠道引用改用<b>真实渠道退款流水号</b>——
- * 自退款渠道尝试记录（{@code channel_orders} 中 {@code attempt_type=REFUND} 的行，
- * 由 {@code PaymentRefundService} 在调渠道后落库）取得；废弃 {@code refund-{id}} 合成引用。
- * 仅有迁移前存量退款（无对应尝试记录）时回退 {@code refund-{id}} 并 WARN 留痕。</p>
+ * 自退款渠道单（{@code channel_orders} 中 {@code attempt_type=REFUND} 的行，
+ * 由渠道域在调渠道后落库）取得；废弃 {@code refund-{id}} 合成引用。
+ * 仅有迁移前存量退款（无对应渠道单）时回退 {@code refund-{id}} 并 WARN 留痕。</p>
  *
- * <p>spec 032 / C-22（H19）修复：渠道引用取<b>成功（SUCCEEDED）</b>的退款渠道尝试，
+ * <p>spec 032 / C-22（H19）修复：渠道引用取<b>成功（SUCCEEDED）</b>的退款渠道单，
  * 并按 id 确定性排序——修复旧实现「无状态过滤取首条」导致 reference 可能指向失败尝试的问题。
  * spec 032 / H-032-1：补 merchantId（经 payment 反查）与 period 过滤。</p>
+ *
+ * <p><b>spec 041 / T18</b>：选择规则收进 {@link ChannelGateway#succeededRefundTarget}
+ * （渠道单语义），本类不再持有 {@code ChannelOrderRepository}（INV-003）。</p>
  */
 @Service
 public class RefundFactsService {
@@ -37,14 +38,15 @@ public class RefundFactsService {
     private static final Logger log = LoggerFactory.getLogger(RefundFactsService.class);
 
     private final RefundRepository refundRepository;
-    private final ChannelOrderRepository attemptRepository;
+    /** 渠道网关门面（spec 041 / T18）：退款渠道单事实的唯一入口。 */
+    private final ChannelGateway channelGateway;
     private final PaymentRepository paymentRepository;
 
     public RefundFactsService(RefundRepository refundRepository,
-                              ChannelOrderRepository attemptRepository,
+                              ChannelGateway channelGateway,
                               PaymentRepository paymentRepository) {
         this.refundRepository = refundRepository;
-        this.attemptRepository = attemptRepository;
+        this.channelGateway = channelGateway;
         this.paymentRepository = paymentRepository;
     }
 
@@ -83,20 +85,19 @@ public class RefundFactsService {
     }
 
     /**
-     * 渠道引用（C-22 / H19 精确化）：只认<b>成功</b>的退款渠道尝试，按 id 降序取最新一条
-     * （重试多笔时确定性指向最终成功流水）；无任何成功尝试的存量退款回退合成引用并 WARN。
+     * 渠道引用（C-22 / H19 精确化）：只认<b>成功</b>的退款渠道单，取 id 最大且带引用的那条
+     * （重试多笔时确定性指向最终成功流水）；无任何成功渠道单的存量退款回退合成引用并 WARN。
+     *
+     * <p>spec 041 / T18：筛选规则收进渠道域（{@link ChannelGateway#succeededRefundTarget}），
+     * 本类只取事实的 {@code channelReference} 一个字段。</p>
      */
     private String resolveChannelReference(Refund refund) {
-        Optional<ChannelOrder> refundAttempt = attemptRepository.findByPaymentNo(refund.getPaymentNo())
-                .stream()
-                .filter(a -> ChannelOrder.TYPE_REFUND.equals(a.getAttemptType()))
-                .filter(a -> a.getChannelReference() != null)
-                .filter(a -> a.getStatus() == ChannelOrderStatus.SUCCEEDED)
-                .max(Comparator.comparing(ChannelOrder::getId));
-        return refundAttempt
-                .map(ChannelOrder::getChannelReference)
+        Optional<ChannelTarget> refundChannel =
+                channelGateway.succeededRefundTarget(refund.getPaymentNo());
+        return refundChannel
+                .map(ChannelTarget::channelReference)
                 .orElseGet(() -> {
-                    // 存量退款（Feature 016 之前）：无退款渠道尝试记录，回退 MVP 合成引用
+                    // 存量退款（Feature 016 之前）：无退款渠道单记录，回退 MVP 合成引用
                     return "refund-" + refund.getId();
                 });
     }

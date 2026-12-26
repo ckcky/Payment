@@ -19,7 +19,7 @@ package com.payment.common.dto.channel;
  * @param channelCode          渠道编号（精确寻址，禁止重新路由：INV-6）
  * @param transactionId        平台侧交易号（{@code TX} + 雪花）——<b>不是</b>渠道交易号
  * @param idempotencyKey       幂等键（同一笔查询重放不产生副作用）
- * @param channelTransactionId 渠道交易号（{@code payment_attempts.channel_reference}，辅助定位）
+ * @param channelTransactionId 渠道交易号（{@code channel_orders.channel_reference}，辅助定位）
  */
 public record ChannelQueryCommand(String channelNo, String paymentNo, String channelCode,
                                   String transactionId, String idempotencyKey,

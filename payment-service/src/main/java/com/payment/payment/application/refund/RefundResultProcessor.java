@@ -1,13 +1,14 @@
 package com.payment.payment.application.refund;
 
+import com.payment.channel.application.port.ChannelGateway;
 import com.payment.common.core.observability.BusinessMetrics;
 import com.payment.common.core.observability.StructuredAuditLogger;
 import com.payment.common.dto.rpc.PaymentAmountQueryRequest;
 import com.payment.common.dto.rpc.PaymentAmountQueryResponse;
 import com.payment.common.dto.rpc.RefundResultNotification;
 import com.payment.payment.application.OrderGateway;
-import com.payment.channel.application.ChannelResult;
-import com.payment.payment.mq.PaymentEventPublisher;
+import com.payment.common.dto.channel.ChannelRefundStatus;
+import com.payment.payment.application.mq.PaymentEventPublisher;
 import com.payment.payment.domain.Refund;
 import com.payment.payment.domain.RefundRepository;
 import com.payment.payment.domain.RefundStatus;
@@ -52,7 +53,7 @@ public class RefundResultProcessor {
         SYNC,
         /** 渠道异步回调推送收敛（spec 041 / T12：经唯一入口 POST /callbacks/channels/{channelCode} 送达）。 */
         CHANNEL_CALLBACK,
-        /** 人工裁定收敛（POST /internal/payments/refunds/{refundNo}/resolve）。 */
+        /** 人工裁定收敛（spec 041 / T19：POST /api/refunds/{refundNo}/resolve）。 */
         RESOLVE,
         /** 渠道主动查询收敛（spec 034 §7.3 / T12：RefundUnknownQueryScheduler 权威答复，与 resolve 同构）。 */
         CHANNEL_QUERY
@@ -61,7 +62,20 @@ public class RefundResultProcessor {
     private final RefundRepository refundRepository;
     private final OrderGateway orderGateway;
     private final LedgerPostingGateway ledgerGateway;
-    private final RefundAttemptSettlementGateway attemptSettlementGateway;
+    /**
+     * 渠道网关门面（spec 041 / T18）：退款渠道单的收敛经它完成
+     * （{@link ChannelGateway#convergeRefundChannel}）。改造前这里是 payment 侧自造的
+     * {@code RefundAttemptSettlementGateway}——而「在渠道单里找出本次结果对应的那一行并收敛」
+     * 是<b>渠道单语义</b>，spec 041 已把它连同筛选规则一起归位到渠道域（INV-003）。
+     *
+     * <p>构造参数加 {@code @Lazy}：闭合了
+     * {@code refundResultProcessor → channelGateway → 渠道注册表 → 渠道插件 → PaymentResultPort
+     * → refundRpcCallbackService → refundResultProcessor} 的装配环。环上每条边都是设计要求的
+     * （Payment→Channel 是正向边界 FR-007；Channel→{@code PaymentResultPort} 是唯一允许的反向
+     * 入向端口 FR-012 / INV-2），故不能靠删边消除，只能在装配期把「用到才解析」的这段延后：
+     * 本类只在 {@code apply()} 里用门面，装配期用不到。处置与下方 {@code paymentRefundGateway} 同因同法。</p>
+     */
+    private final ChannelGateway channelGateway;
     /** spec 031 §9：REFUND 事件反查所属 payment 的 merchantId / 生效渠道码（数据路径已在退款域）。 */
     private final PaymentRefundGateway paymentRefundGateway;
     private final BusinessMetrics metrics;
@@ -75,12 +89,15 @@ public class RefundResultProcessor {
      * 可选注入（required=false）：手工构造（既有测试）缺省 null = 不登记，行为与 034 前一致（SC-012）。
      */
     @org.springframework.beans.factory.annotation.Autowired(required = false)
-    private com.payment.posting.application.PostingPendingRecorder pendingRecorder;
+    private com.payment.payment.application.posting.PostingPendingRecorder pendingRecorder;
 
     public RefundResultProcessor(RefundRepository refundRepository,
                                  OrderGateway orderGateway,
                                  LedgerPostingGateway ledgerGateway,
-                                 RefundAttemptSettlementGateway attemptSettlementGateway,
+                                 // @Lazy：refundResultProcessor → channelGateway → 渠道插件 → PaymentResultPort
+                                 // → refundRpcCallbackService → refundResultProcessor 的装配环在此打断（运行期首用才解析）
+                                 @org.springframework.context.annotation.Lazy
+                                 ChannelGateway channelGateway,
                                  // @Lazy：refundResultProcessor → PaymentRefundGateway → paymentRefundService
                                  // → 渠道注册表 → 回调适配器的装配环在此打断（运行期首用才解析）
                                  @org.springframework.context.annotation.Lazy
@@ -91,7 +108,7 @@ public class RefundResultProcessor {
         this.refundRepository = refundRepository;
         this.orderGateway = orderGateway;
         this.ledgerGateway = ledgerGateway;
-        this.attemptSettlementGateway = attemptSettlementGateway;
+        this.channelGateway = channelGateway;
         this.paymentRefundGateway = paymentRefundGateway;
         this.metrics = metrics;
         this.auditLogger = auditLogger;
@@ -101,14 +118,19 @@ public class RefundResultProcessor {
     /**
      * 应用一次渠道结果并统一后处理。
      *
+     * <p><b>spec 041 / T17</b>：入参是 common-dto 的三档结论（{@link ChannelRefundStatus}）+
+     * 渠道退款流水号 + 原因，不再经渠道域内部件 {@code ChannelResult}（ADR-0084 plan §2）。
+     * 三档结论与 {@code ChannelResult.Status} 同名同序，映射逐字等价。</p>
+     *
      * @return 收敛后的退款聚合（终态吸收后可能与入参同例）
      */
-    public Refund apply(Refund refund, ChannelResult outcome, Source source) {
+    public Refund apply(Refund refund, ChannelRefundStatus status,
+                        String channelReference, String reason, Source source) {
         RefundStatus fromStatus = refund.getStatus();
-        boolean changed = switch (outcome.status()) {
+        boolean changed = switch (status) {
             case SUCCESS -> refund.succeed();
-            case FAILURE -> refund.fail(outcome.reason() == null ? "channel refund failed" : outcome.reason());
-            case UNKNOWN -> refund.markUnknown(outcome.reason() == null ? "refund still unknown" : outcome.reason());
+            case FAILURE -> refund.fail(reason == null ? "channel refund failed" : reason);
+            case UNKNOWN -> refund.markUnknown(reason == null ? "refund still unknown" : reason);
         };
         if (!changed) {
             // 终态吸收 / 重复幂等：不重复记账、不重复通知
@@ -120,15 +142,17 @@ public class RefundResultProcessor {
         refundRepository.save(refund);
         recordFinalTransition(refund, fromStatus, source);
 
-        // 退款尝试同步收敛（fix：UNKNOWN 落库的 REFUND 尝试行随权威结果收敛终态；
+        // 退款渠道单同步收敛（fix：UNKNOWN 落库的 REFUND 渠道单随权威结果收敛终态；
         // SYNC 终态路径在此被终态吸收，异步/resolve 路径在此完成 UNKNOWN → 终态的补齐）。
-        if (outcome.status() != ChannelResult.Status.UNKNOWN) {
+        // spec 041 / T18：匹配与收敛整体归渠道域（RefundChannelConvergence），本类只说
+        // 「哪个支付单 + 哪条引用 + 什么结论」。
+        if (status != ChannelRefundStatus.UNKNOWN) {
             try {
-                attemptSettlementGateway.convergeToTerminal(
-                        refund.getPaymentNo(), outcome.channelReference(), outcome);
+                channelGateway.convergeRefundChannel(
+                        refund.getPaymentNo(), channelReference, status, reason);
             } catch (RuntimeException ex) {
-                // 尝试行收敛失败不影响退款事实与下游（观测数据，非资金路径）
-                log.warn("退款尝试收敛失败（不影响退款事实）refundNo={} paymentNo={} reason={}",
+                // 渠道单收敛失败不影响退款事实与下游（观测数据，非资金路径）
+                log.warn("退款渠道单收敛失败（不影响退款事实）refundNo={} paymentNo={} reason={}",
                         refund.getRefundNo(), refund.getPaymentNo(), ex.getMessage());
             }
         }
@@ -186,9 +210,9 @@ public class RefundResultProcessor {
             // 登记自身失败不抛（R-1：退款成功事实永不因台账写入失败回滚）
             if (pendingRecorder != null) {
                 pendingRecorder.recordFailure(
-                        com.payment.posting.application.PostingEventTypes.ORDER_NOTIFY_REFUND_RESULT,
+                        com.payment.payment.application.posting.PostingEventTypes.ORDER_NOTIFY_REFUND_RESULT,
                         "REFUND", refund.getRefundNo(),
-                        com.payment.posting.application.PostingEventTypes.ORDER_NOTIFY_REFUND_RESULT
+                        com.payment.payment.application.posting.PostingEventTypes.ORDER_NOTIFY_REFUND_RESULT
                                 + ":" + refund.getRefundNo(),
                         notification, ex.getMessage());
             }

@@ -67,6 +67,8 @@ class PaymentCallbackValidationTest {
     private RecordingObservability obs;
     private StubGateway gateway;
     private ChannelCallbackHandler handler;
+    /** spec 041 / T16+T20：支付单记的渠道单**业务单号**（先造渠道单、再据此重建支付单）。 */
+    private String channelNo;
 
     /** 网关桩：验签恒通过，专注业务侧校验；pagePay/query/refund 不走。 */
     private static final class StubGateway implements AlipayGateway {
@@ -100,22 +102,24 @@ class PaymentCallbackValidationTest {
         attempts = stack.attempts;
         obs = new RecordingObservability();
 
-        payments.save(Payment.rehydrate(1L, PAYMENT_NO, "TX-1", "ORDER-1", "user-1",
-                10_00L, "CNY", "idem-1", PaymentStatus.PROCESSING, 10L, null, 0, null, 0, 1, "M001"));
-        attempts.save(ChannelOrder.rehydrate(10L, PAYMENT_NO, "ALIPAY", 0,
+        ChannelOrder order = attempts.save(ChannelOrder.rehydrate(10L, PAYMENT_NO, "ALIPAY", 0,
                 Instant.now().minusSeconds(60), null, null, ChannelOrderStatus.ACCEPTED,
                 null, null, 1, "PAYMENT", 10_00L, "CNY",
                 Map.of(ChannelOrder.CHANNEL_MODE_KEY, "SANDBOX")));
+        channelNo = order.getChannelNo();
+        payments.save(Payment.rehydrate(1L, PAYMENT_NO, "TX-1", "ORDER-1", "user-1",
+                10_00L, "CNY", "idem-1", PaymentStatus.PROCESSING, channelNo,
+                null, 0, null, 0, 1, "M001"));
 
         gateway = new StubGateway();
 
         // 用记录式观测装配真实收敛服务：这样指标/审计都进内存，可断言。
         // 指标同时交给网关模板（签名段的拒绝由它计）与入向端口（业务段的拒绝由它计）——
         // 两段共用一个记录器，才能证明「无论在哪一段被拒，都留了痕迹」。
-        PaymentResultProcessor processor = new PaymentResultProcessor(payments, attempts, stack.order);
+        PaymentResultProcessor processor = new PaymentResultProcessor(payments, stack.gateway, stack.order);
         PaymentCallbackService callback = new PaymentCallbackService(processor, payments, obs.metrics, obs.audit);
         PaymentResultPort port = new DefaultPaymentResultPort(callback, null,
-                payments, attempts, obs.metrics, obs.audit);
+                payments, PaymentTestStack.gatewayOver(attempts), obs.metrics, obs.audit);
 
         ChannelRegistry registry = new StubChannelRegistry().register(AlipayChannelAdapter.CODE,
                 new AlipayChannelAdapter(AlipayChannelAdapter.Scenario.SUCCESS, gateway, true, APP_ID));
@@ -219,7 +223,7 @@ class PaymentCallbackValidationTest {
         void nonCnyPlatformRejectsWhenAmountPresent() {
             // 覆盖成一张 USD 单：支付宝境内通知恒按 CNY 语义，故判币种不一致
             payments.save(Payment.rehydrate(1L, PAYMENT_NO, "TX-1", "ORDER-1", "user-1",
-                    10_00L, "USD", "idem-1", PaymentStatus.PROCESSING, 10L, null, 0, null, 0, 1, "M001"));
+                    10_00L, "USD", "idem-1", PaymentStatus.PROCESSING, channelNo, null, 0, null, 0, 1, "M001"));
 
             assertThat(notifyBody(notifyParams("10.00", "ch-1", "TRADE_SUCCESS")))
                     .contains("rejected");
@@ -230,7 +234,7 @@ class PaymentCallbackValidationTest {
         @DisplayName("币种校验失败**优先于**收敛：绝不因币种问题仍落成功 [SC-B2-02]")
         void currencyRejectPreventsConvergence() {
             payments.save(Payment.rehydrate(1L, PAYMENT_NO, "TX-1", "ORDER-1", "user-1",
-                    10_00L, "USD", "idem-1", PaymentStatus.PROCESSING, 10L, null, 0, null, 0, 1, "M001"));
+                    10_00L, "USD", "idem-1", PaymentStatus.PROCESSING, channelNo, null, 0, null, 0, 1, "M001"));
 
             notifyBody(notifyParams("10.00", "ch-1", "TRADE_SUCCESS"));
 

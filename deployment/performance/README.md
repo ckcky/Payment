@@ -32,7 +32,8 @@
 bash deployment/start-all.sh
 
 # 2) 灌种子（为 103 播种秒杀配额 10）
-bash deployment/demo/reset.sh
+#    ⚠️ APP_ENV=development 是必需前置（ADR-0084 决策 4 fail-closed 清库门禁）
+APP_ENV=development bash deployment/demo/reset.sh
 #    备用（无需 httpie）：curl -X POST "http://localhost:8082/internal/stock/seckill/seed?skuId=103&total=10"
 
 # 3) 跑压测
