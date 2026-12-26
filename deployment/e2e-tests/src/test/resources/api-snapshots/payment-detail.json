@@ -10,9 +10,6 @@
     "failureReason" : {
       "type" : "null"
     },
-    "id" : {
-      "type" : "integer"
-    },
     "orderNo" : {
       "type" : "string"
     },
@@ -22,7 +19,7 @@
     "status" : {
       "type" : "string"
     },
-    "transactionId" : {
+    "transactionNo" : {
       "type" : "string"
     },
     "userId" : {
