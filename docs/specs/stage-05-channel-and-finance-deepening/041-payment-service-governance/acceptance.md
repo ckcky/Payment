@@ -47,7 +47,7 @@
 | SC-012 | 空开发库 | 执行清库保护、lint、双路径 replay | 非开发环境拒绝；空库可初始化；唯一键/索引正确。 | `bash deployment/schema-lint.sh` 全过；`APP_ENV=test bash deployment/schema-replay.sh` 隔离 MySQL 8.0 上 S_A == S_A' == S_B（678 行结构事实）；清库守卫用例全绿。 |
 | SC-013 | 删除完成 | 执行旧符号/API/配置负向扫描 | 无旧包、API、DTO、配置、兼容垫片或旧测试。 | `7459acd` T24 负向扫描 24 条判据（12 条真零命中，11 处真残留已修，2 处登记在案：详见 `tasks.md` T24）；编译器与 1212 用例全绿。 |
 | SC-014 | 门禁已加入 | 运行规则及故意违规阳性对照 | 每条规则既验证正常代码，也能捕获违规。 | `PaymentServiceGovernanceTest` 11 条阳性对照 + `com.payment.arch.fixture..` 故意违规夹具；架构门禁 **39/39**。 |
-| SC-015 | 所有验证完成 | `mvnw clean verify`、replay、容器 Demo、docs lint | 构建和文档全绿；任一资金 INV 失败即未完成。 | `./mvnw -o -B clean verify -fae` **17/17 SUCCESS，1212 tests / 0F / 0E / 0 skipped**；`APP_ENV=development bash deployment/demo/run-all.sh` 七场景全 PASS；`docs-lint.py` 16/16 PASS。 |
+| SC-015 | 所有验证完成 | `mvnw clean verify`、replay、容器 Demo、docs lint | 构建和文档全绿；任一资金 INV 失败即未完成。 | `./mvnw -o -B clean verify -fae` **17/17 SUCCESS，1212 tests / 0F / 0E / 0 skipped**；`APP_ENV=development bash deployment/demo/run-all.sh` 七场景全 PASS；`docs-lint.py` 16/16 PASS；PR #17 CI 五项全绿（verify / contract-snapshot / real-db / schema-lint / schema-replay）。 |
 
 ## 4. 可复现演示
 
@@ -112,7 +112,7 @@ export PATH="$JAVA_HOME/bin:$PATH"
 | Payment/Channel 单元与真库测试 | ✅ **559 / 0F / 0E** | `payment-service` surefire XML | T26 补齐并发幂等 5 用例并修退款撞键回放缺口 |
 | ArchUnit 与阳性对照 | ✅ **39 / 39** | `deployment/architecture-tests` | T25 新增 16 用例（双域/四层/Controller/Mapper/插件目录 + 11 条阳性对照） |
 | HTTP 契约与仓内调用方 | ✅ **PASS** | `e29710f` 契约测试 + `7459acd` 24 条负向扫描 | 旧路径文本和运行时调用为零（2 处登记在案见 tasks T24） |
-| 全 reactor verify | ✅ **17/17 SUCCESS，1212 / 0F / 0E / 0 skipped** | `./mvnw -o -B clean verify -fae` | 含 Testcontainers 真库测试 |
+| 全 reactor verify | ✅ **17/17 SUCCESS，1212 / 0F / 0E / 0 skipped** | `./mvnw -o -B clean verify -fae` | 含 Testcontainers 真库测试；PR #17 五项 CI 全绿 |
 | 容器关键 Demo | ✅ **七场景全 PASS** | `APP_ENV=development bash deployment/demo/run-all.sh` | 主链/审计/MQ/对账/路由/退款/UNKNOWN 收敛；修复 `scenario-happy-path.sh` 旧回调解析漂移 |
 | 文档 lint/链接检查 | ✅ **16/16 PASS** | `python deployment/docs-lint.py` | ADR/链接/状态/四件套全过 |
 | **ADR-0084 Accept** | ✅ **Accepted（2026-09-26）** | `docs/adr/0084-payment-channel-governance.md` | H-041-1~7 全部批准；实施门禁已解除并闭环 |
