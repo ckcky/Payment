@@ -1,6 +1,6 @@
 # 041-payment-service-governance — Spec
 
-> **Status**: In Development（2026-09-26 负责人裁决批准立项 + **Accept ADR-0084**；T04 起实施中）
+> **Status**: Implemented（2026-09-26 负责人裁决批准立项 + **Accept ADR-0084**；2026-12-26 T28 收口验收全绿：1212 tests / 0F / 0E、架构门禁 39/39、schema 双路径重放与 demo 七场景全 PASS，详见 [acceptance.md](acceptance.md)）
 > **Date**: 2026-09-26
 > **Stage / Path**: `docs/specs/stage-05-channel-and-finance-deepening/041-payment-service-governance/`
 > **Related ADR**: [ADR-0084](../../../adr/0084-payment-channel-governance.md)（🟢 **Accepted** 2026-09-26，H-041-1~7 全部批准；**Supersedes ADR-0072 §6**）

@@ -843,8 +843,12 @@
   - **验证**：`./mvnw -B -pl payment-service -am -o test` = **EXIT=0 / BUILD SUCCESS**，
     非噪声 `[ERROR]` 行 0。surefire XML 口径 `payment-service` 维持
     **79 文件 / 554 用例 / 0F / 0E / 0 skipped**（本 Task 只改注释与夹具常量值，未增删用例）。
-- [ ] T25 `deployment/architecture-tests/`：新增双域、四层、Controller、Mapper、插件目录门禁及阳性对照。依赖：T24。追溯：FR-014，INV-003/009/010。
-- [ ] T26 相关 `src/test/`：补支付、退款、ChannelOrder、回调、UNKNOWN、账本、MQ、限额与并发幂等用例。依赖：T12/T17/T18/T20。追溯：FR-002–006，INV-001–008。
-- [ ] T27 `docs/architecture/`、`docs/operations/`、`docs/specs/README.md`、Demo 文档：同步 L0 与运行文档。依赖：T21–T24。追溯：FR-015。验收：docs lint/链接检查。
-- [ ] T28 全仓：执行 replay、架构测试、payment 测试、`mvnw clean verify`、容器 demo，在 acceptance 回填 SC-001–015。依赖：T25–T27。追溯：所有 FR/INV/SC。
+- [x] ✅ T25 `deployment/architecture-tests/`：新增双域、四层、Controller、Mapper、插件目录门禁及阳性对照。依赖：T24。追溯：FR-014，INV-003/009/010。
+  - **实况**：`PaymentServiceGovernanceTest`（16 用例，含 11 条故意违规阳性对照 + 夹具 `com.payment.arch.fixture..`）于 `292143e` 落地；连同 `ServiceBoundaryTest` 18、`AccountingVocabularyBoundaryTest` 2、`RpcEdgeAllowListTest` 2、`MetricsCardinalityTest` 1，架构门禁合计 **39/39 全绿**。
+- [x] ✅ T26 相关 `src/test/`：补支付、退款、ChannelOrder、回调、UNKNOWN、账本、MQ、限额与并发幂等用例。依赖：T12/T17/T18/T20。追溯：FR-002–006，INV-001–008。
+  - **实况**：并发幂等回归 `FundsIdempotencyConcurrencyTest`（5 用例）落地；该用例暴露 `RefundApplicationService.createRefund` 撞 `uk_refunds_idempotency_key` 后仍 `process()` / `attemptRefund()` 的真实缺口，已按 `PaymentPersistence.insertNew` 同口径修为「撞键立即回放库内退款单并结束受理」。`payment-service` **559 用例 / 0F / 0E / 0 skipped**。
+- [x] ✅ T27 `docs/architecture/`、`docs/operations/`、`docs/specs/README.md`、Demo 文档：同步 L0 与运行文档。依赖：T21–T24。追溯：FR-015。验收：docs lint/链接检查。
+  - **实况**：`dd86178` 完成 L0 与运行文档同步；本轮补齐 `docs/specs/README.md` / `docs/architecture/roadmap.md` 的 041 状态与 stage-05 收口条目；`deployment/docs-lint.py` **16/16 PASS**。
+- [x] ✅ T28 全仓：执行 replay、架构测试、payment 测试、`mvnw clean verify`、容器 demo，在 acceptance 回填 SC-001–015。依赖：T25–T27。追溯：所有 FR/INV/SC。
+  - **实况**：`schema-lint.sh` 全过；`schema-replay.sh` 在隔离 MySQL 8.0 上双路径一致（678 行结构事实，S_A == S_A' == S_B）；`./mvnw -o -B clean verify -fae` **17/17 模块 BUILD SUCCESS，1212 tests / 0F / 0E / 0 skipped**（架构 39/39、payment 559/0）；`APP_ENV=development bash deployment/demo/run-all.sh` 七场景全 PASS；`docs-lint.py` 16/16 PASS；SC-001~015 已回填 [acceptance.md](acceptance.md) §3/§6。
 

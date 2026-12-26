@@ -79,7 +79,7 @@ public class RefundApplicationService {
             Refund refund = newRefund(cmd, idempotencyKey);
             refund.reject("payment not in refundable state: " + paid.status());
             metrics.counter("refund.rejected", 1.0, "module", MODULE);
-            return insertNew(refund);
+            return insertNew(refund).refund();
         }
 
         // ADR-0016 已否决（部分退款不做）：累计一律按「申请额」占位，不再区分终态/在途。
@@ -97,10 +97,18 @@ public class RefundApplicationService {
         if (!decision.isApproved()) {
             refund.reject(decision.reason());
             metrics.counter("refund.rejected", 1.0, "module", MODULE);
-            return insertNew(refund);
+            return insertNew(refund).refund();
         }
 
-        refund = insertNew(refund);
+        // spec 041 / T26：与 PaymentPersistence.insertNew 同口径——并发对手方抢先落库时，
+        // 撞 uk_refunds_idempotency_key 后**立即回放库内那一行**并结束受理；
+        // 绝不再 process() / attemptRefund()，否则会把已收敛退款单推成状态机错误或二次资金动作。
+        InsertOutcome outcome = insertNew(refund);
+        if (!outcome.newlyCreated()) {
+            metrics.counter("refund.duplicate", 1.0, "module", MODULE);
+            return outcome.refund();
+        }
+        refund = outcome.refund();
         refund.process();
 
         // ADR-0063：出站 RPC 用业务单号 refundNo（PMRF），数值主键不出服务边界。
@@ -163,13 +171,18 @@ public class RefundApplicationService {
                 .orElseThrow(() -> BizException.of(ErrorCodes.NOT_FOUND, "refund not found: " + refundNo));
     }
 
-    private Refund insertNew(Refund refund) {
+    private InsertOutcome insertNew(Refund refund) {
         try {
-            return refundRepository.save(refund);
+            return new InsertOutcome(refundRepository.save(refund), true);
         } catch (DuplicateKeyException e) {
-            return refundRepository.findByIdempotencyKey(refund.getIdempotencyKey())
+            Refund existing = refundRepository.findByIdempotencyKey(refund.getIdempotencyKey())
                     .orElseThrow(() -> BizException.of(ErrorCodes.DUPLICATE,
                             "refund duplicate: " + refund.getIdempotencyKey()));
+            return new InsertOutcome(existing, false);
         }
+    }
+
+    /** {@code insertNew} 的结果：退款聚合 + 是否真由本次调用新建。 */
+    private record InsertOutcome(Refund refund, boolean newlyCreated) {
     }
 }

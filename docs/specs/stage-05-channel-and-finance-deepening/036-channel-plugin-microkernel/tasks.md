@@ -66,7 +66,7 @@ grep -rn "com\.stripe" payment-service/src/main/java --include=*.java | grep -v 
 - [x] `AlipayGateway` 从 `application/channel/` 迁至 `infra/channel/alipay/`（`git mv`，保留历史）
 - [x] 既有测试 import 同步修正（6 个测试文件）
 - [x] `--no-ff` 合入 master（`b73f960`）
-- [ ] **未完成（转 037）**：删 `AlipayNotifyController`、存量 4 家迁 `AbstractChannelPlugin`
+- [x] ✅ **已转 037 并落地**：删 `AlipayNotifyController`、存量 4 家（MOCK / ALIPAY / DOUYIN / WECHAT）迁 `AbstractChannelPlugin` —— 见 `[2026-09-25] feat(037)`（037 T6，`23dae45`）；039 承接 WECHAT 真插件
 
 ---
 

@@ -38,31 +38,30 @@ echo "==> ② 以渠道身份发签名回调（经 mock-channel-web 代理，HMA
 http POST "$DEMO_URL/mock-channel/callback" \
   "{\"paymentNo\":\"$PAYMENT_NO\",\"status\":\"SUCCESS\",\"channelReference\":\"demo-ref-$ORDER_NO\",\"amountMinor\":9900,\"signMode\":\"VALID\"}"
 assert_status 200 "渠道回调受理"
-# 上游响应体在 body 字段内：{"upstreamStatus":200,"body":"{...payment json...}"}
-PAY_STATUS="$(echo "$BODY" | python3 -c "
-import json,sys
-d=json.load(sys.stdin)
-p=json.loads(d['body'])
-print(p.get('status',''))
-")"
+# spec 041 / T12：上游 /callbacks/channels/{channelCode} 按契约返回纯文本 "success"；
+# 代理响应为 {"upstreamStatus":200,"body":"success"}，支付状态须经 GET /api/payments/{no} 查询。
+CALLBACK_ACK="$(echo "$BODY" | python3 -c "import json,sys;print(json.load(sys.stdin).get('body',''))")"
+assert_eq "$CALLBACK_ACK" "success" "回调按契约应答 success"
+http GET "$PAYMENT_URL/api/payments/$PAYMENT_NO"
+assert_status 200 "查支付单"
+jget "d['status']"; PAY_STATUS="$VALUE"
 assert_eq "$PAY_STATUS" "SUCCEEDED" "回调后支付状态 → SUCCEEDED"
 
-echo "==> ③ 重复回调被幂等吸收（ADR-0025 占位：验签不拦截；业务层幂等键吸收第二次回调）"
+echo "==> ③ 重复回调被幂等吸收（同渠道引用；终态吸收后分录与履约不重复）"
 http POST "$DEMO_URL/mock-channel/callback" \
-  "{\"paymentNo\":\"$PAYMENT_NO\",\"status\":\"SUCCESS\",\"channelReference\":\"dup-$ORDER_NO\",\"amountMinor\":9900,\"signMode\":\"VALID\"}"
+  "{\"paymentNo\":\"$PAYMENT_NO\",\"status\":\"SUCCESS\",\"channelReference\":\"demo-ref-$ORDER_NO\",\"amountMinor\":9900,\"signMode\":\"VALID\"}"
 assert_status 200 "重复成功回调仍受理"
-PAY_STATUS2="$(echo "$BODY" | python3 -c "
-import json,sys
-d=json.load(sys.stdin)
-p=json.loads(d['body'])
-print(p.get('status',''))
-")"
+CALLBACK_ACK2="$(echo "$BODY" | python3 -c "import json,sys;print(json.load(sys.stdin).get('body',''))")"
+assert_eq "$CALLBACK_ACK2" "success" "重复回调按契约应答 success（幂等吸收）"
+http GET "$PAYMENT_URL/api/payments/$PAYMENT_NO"
+assert_status 200 "查支付单"
+jget "d['status']"; PAY_STATUS2="$VALUE"
 assert_eq "$PAY_STATUS2" "SUCCEEDED" "重复回调后仍为 SUCCEEDED（幂等吸收，分录与履约不重复）"
 
-echo "==> ③b 验证明文回调（ADR-0025 占位：验签尚未接入，伪造签名同样放行 —— 已知风险见 runbook §6）"
+echo "==> ③b 验证明文回调（ADR-0025 占位：MOCK 插件验签尚未接入，伪造签名同样放行 —— 真实渠道插件已验签）"
 http POST "$DEMO_URL/mock-channel/callback" \
-  "{\"paymentNo\":\"$PAYMENT_NO\",\"status\":\"SUCCESS\",\"channelReference\":\"forged-$ORDER_NO\",\"amountMinor\":9900,\"signMode\":\"FORGED\"}"
-assert_status 200 "占位形态下伪造签名回调同样被放行（验签未接入）"
+  "{\"paymentNo\":\"$PAYMENT_NO\",\"status\":\"SUCCESS\",\"channelReference\":\"demo-ref-$ORDER_NO\",\"amountMinor\":9900,\"signMode\":\"FORGED\"}"
+assert_status 200 "占位形态下伪造签名回调同样被放行（MOCK 插件验签未接入）"
 
 echo "==> ④ 权益已发放"
 http GET "$ENTITLEMENT_URL/entitlements/by-order/$ORDER_NO"

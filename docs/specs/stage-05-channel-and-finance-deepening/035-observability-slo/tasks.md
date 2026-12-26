@@ -48,9 +48,9 @@
 - [x] ✅ T71 runbook §5 重写为指标目录唯一登记处（六域分表 + 值域 + 告警映射 + Owner + 黑名单）；technical-solution §5.3 指针化（`7836285`）
 - [x] ✅ T72 ADR-0083 🟢 Accepted + adr/README 索引/速查/水位 + traceability stage-05 五行落点收口（`72cc867`）
 - [x] ✅ T73 acceptance.md 收口：AC-1~8 逐条 + 偏差与套件修复 §3 八条 + 全量 981 绿 + demo 七场景 PASS + promtool/数据路径实证 + 七域映射
-- [ ] 🟢 T74 specs README 035→🟢 + 状态说明、roadmap stage-05 状态行 + 035 已实现条目（27 项裁决全收口）已落（`149660a`）；CHANGELOG `feat(035)` 收尾中
+- [x] 🟢 T74 specs README 035→🟢 + 状态说明、roadmap stage-05 状态行 + 035 已实现条目（27 项裁决全收口）已落（`149660a`）；CHANGELOG `[2026-09-22] feat(035)` 已落（本轮 stage-05 收口复核）
 - [x] ✅ T75 全量 `./mvnw -o clean verify -fae`：**981 tests 全绿（0 失败/0 错误/0 跳过，EXIT=0）** + demo `run-all.sh` 七场景全 PASS（含 CI nightly 五场景）
 
 ## Phase 8 — 收口
 
-- [ ] ⬜ T81 push + PR + **自动合并**（负责人指令「跑完自动合并」覆盖原「不 merge」）+ 完成报告
+- [x] ✅ T81 push + PR + **自动合并**（负责人指令「跑完自动合并」覆盖原「不 merge」）+ 完成报告（2026-09-22 已合入 master）
